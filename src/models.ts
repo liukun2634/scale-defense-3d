@@ -114,9 +114,9 @@ export function buildDatacenterEnvironment(worldPathPoints: THREE.Vector3[]): En
         group.add(tile);
       } else {
         const padMat = new THREE.MeshStandardMaterial({
-          color: (gx + gz) % 2 === 0 ? 0x101c30 : 0x132238,
-          roughness: 0.55,
-          metalness: 0.45,
+          color: (gx + gz) % 2 === 0 ? 0x162540 : 0x1b2d4d,
+          roughness: 0.5,
+          metalness: 0.42,
         });
         const pad = new THREE.Mesh(padGeo, padMat);
         pad.position.set(pos.x, 0.07, pos.z);

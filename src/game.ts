@@ -270,10 +270,10 @@ export class ScaleDefenseGame {
   }
 
   private setupLighting(): void {
-    const hemi = new THREE.HemisphereLight(0x7dd3fc, 0x0b1224, 0.85);
+    const hemi = new THREE.HemisphereLight(0x93c5fd, 0x0f1a33, 1.2);
     this.scene.add(hemi);
 
-    const dir = new THREE.DirectionalLight(0xe0f2fe, 1.35);
+    const dir = new THREE.DirectionalLight(0xe0f2fe, 1.65);
     dir.position.set(14, 28, 16);
     dir.castShadow = true;
     dir.shadow.mapSize.set(2048, 2048);
@@ -397,6 +397,7 @@ export class ScaleDefenseGame {
   public startGame(): void {
     sound.unlock();
     this.resetWorld();
+    this.resetCamera();
     this.phase = 'playing';
     this.callbacks.onPhaseChange('playing');
     this.emitTelemetry(true);
