@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ScaleDefense 3D — 高并发架构 3D 塔防</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%2307111f'/%3E%3Cpolygon points='32,8 54,20 54,44 32,56 10,44 10,20' fill='none' stroke='%2300e5ff' stroke-width='4'/%3E%3Ccircle cx='32' cy='32' r='10' fill='%2310b981'/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <div id="app">
+      <div id="canvas-container"></div>
+
+      <!-- Top SRE Telemetry Bar -->
+      <header class="hud-top">
+        <div class="brand-chip">
+          <span class="brand-dot"></span>
+          <span class="brand-title">ScaleDefense 3D</span>
+          <span class="brand-badge" data-i18n="subtitle">高并发架构塔防</span>
+        </div>
+
+        <div class="telemetry-strip">
+          <div class="metric-card" id="metric-sla-card">
+            <span class="metric-label" data-i18n="sla">核心库 SLA</span>
+            <span class="metric-value emerald" id="hud-hp">100%</span>
+          </div>
+          <div class="metric-card">
+            <span class="metric-label" data-i18n="budget">云预算</span>
+            <span class="metric-value amber" id="hud-budget">$320</span>
+          </div>
+          <div class="metric-card">
+            <span class="metric-label" data-i18n="wave">流量波次</span>
+            <span class="metric-value cyan" id="hud-wave">0 / 10</span>
+          </div>
+          <div class="metric-card compact-hide">
+            <span class="metric-label">QPS</span>
+            <span class="metric-value" id="hud-qps">0</span>
+          </div>
+          <div class="metric-card compact-hide">
+            <span class="metric-label">P99</span>
+            <span class="metric-value" id="hud-p99">12ms</span>
+          </div>
+          <div class="metric-card compact-hide">
+            <span class="metric-label" data-i18n="cacheHit">缓存命中</span>
+            <span class="metric-value" id="hud-cache">0%</span>
+          </div>
+          <div class="metric-card compact-hide">
+            <span class="metric-label">5xx</span>
+            <span class="metric-value" id="hud-err">0.0%</span>
+          </div>
+        </div>
+
+        <div class="control-strip">
+          <button class="ctrl-btn primary" id="btn-next-wave" data-i18n="startWave">发射下一波</button>
+          <button class="ctrl-btn" id="btn-speed" title="Speed">1x</button>
+          <button class="ctrl-btn" id="btn-pause" title="Pause">⏸</button>
+          <button class="ctrl-btn" id="btn-camera" title="Reset Camera">🎥</button>
+          <button class="ctrl-btn" id="btn-bloom" title="Toggle Glow">✨</button>
+          <button class="ctrl-btn" id="btn-sound" title="Toggle Sound">🔊</button>
+          <button class="ctrl-btn" id="btn-lang" title="Switch Language">EN</button>
+        </div>
+      </header>
+
+      <!-- Boss Bar -->
+      <div class="boss-bar-wrap hidden" id="boss-bar-wrap">
+        <div class="boss-header">
+          <span class="boss-tag">⚠ P0 INCIDENT</span>
+          <span class="boss-name" id="boss-name">11.11 Midnight Peak</span>
+          <span class="boss-hp-text" id="boss-hp-text">100%</span>
+        </div>
+        <div class="boss-track">
+          <div class="boss-fill" id="boss-fill"></div>
+        </div>
+      </div>
+
+      <!-- Wave Incident Alert Toast -->
+      <div class="incident-toast hidden" id="incident-toast">
+        <div class="incident-badge" id="incident-badge">ALERT</div>
+        <div class="incident-text">
+          <div class="incident-title" id="incident-title"></div>
+          <div class="incident-tip" id="incident-tip"></div>
+        </div>
+      </div>
+
+      <!-- Selected Tower Inspector (floating right) -->
+      <aside class="inspector-panel hidden" id="inspector-panel">
+        <div class="inspector-header">
+          <div>
+            <div class="inspector-name" id="insp-name">CDN Node</div>
+            <div class="inspector-tier" id="insp-tier">Lv.1 · Edge Layer</div>
+          </div>
+          <button class="icon-close" id="btn-close-insp">✕</button>
+        </div>
+        <div class="inspector-desc" id="insp-desc"></div>
+        <div class="inspector-stats">
+          <div class="stat-row"><span data-i18n="dmg">单次处理力</span><strong id="insp-dmg">0</strong></div>
+          <div class="stat-row"><span data-i18n="range">覆盖半径</span><strong id="insp-range">0</strong></div>
+          <div class="stat-row"><span data-i18n="rate">处理速率</span><strong id="insp-rate">0/s</strong></div>
+          <div class="stat-row"><span data-i18n="handled">累计拦截</span><strong id="insp-kills">0</strong></div>
+        </div>
+        <div class="inspector-actions">
+          <button class="action-btn upgrade" id="btn-upgrade">
+            <span data-i18n="upgrade">扩容升级</span>
+            <span id="insp-upgrade-cost">$90</span>
+          </button>
+          <button class="action-btn sell" id="btn-sell">
+            <span data-i18n="sell">下线回收</span>
+            <span id="insp-sell-val">+$45</span>
+          </button>
+        </div>
+      </aside>
+
+      <!-- Architecture Legend / Traffic Guide Toggle -->
+      <div class="mini-hint" id="mini-hint">
+        <span data-i18n="controlsHint">左键部署/选中 · 右键拖动旋转 · 滚轮缩放 · 快捷键 1-6 选组件 · Space 下一波</span>
+      </div>
+
+      <!-- Bottom Tower Deck -->
+      <footer class="hud-bottom">
+        <div class="tower-deck" id="tower-deck"></div>
+      </footer>
+
+      <!-- Start / Victory / Game Over Modal -->
+      <div class="modal-backdrop" id="modal-backdrop">
+        <div class="modal-card" id="modal-card">
+          <div class="modal-eyebrow" id="modal-eyebrow">SYSTEM ARCHITECTURE TOWER DEFENSE</div>
+          <h1 class="modal-title" id="modal-title">ScaleDefense 3D</h1>
+          <p class="modal-body" id="modal-body"></p>
+          <div class="modal-legend" id="modal-legend"></div>
+          <div class="modal-stats hidden" id="modal-stats"></div>
+          <div class="modal-actions" id="modal-actions">
+            <button class="modal-btn primary" id="btn-modal-primary">开始守护主库</button>
+            <button class="modal-btn secondary hidden" id="btn-modal-secondary">进入无尽压测</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
