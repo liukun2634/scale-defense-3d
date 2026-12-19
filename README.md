@@ -1,24 +1,35 @@
 # ScaleDefense 3D — High-Concurrency System Architecture Tower Defense
 
 > **Defend your Primary Database from real-world traffic storms in a 3D cyber datacenter.**
-> Built with **Three.js + TypeScript + Vite** — 100% procedural 3D models & Web Audio synthesized SFX, zero external assets, instant load.
+> Built with **Three.js + TypeScript + Vite** — 100% procedural 3D architecture models, real-time Synergy Links, and Web Audio SFX. Zero external assets, instant load.
 
-[中文介绍](#中文说明) · [Quick Start](#quick-start) · [Architecture Guide](#architecture-mapping)
+🚀 **[Live Demo](https://liukun2634.github.io/scale-defense-3d/)** · [中文介绍](#中文说明) · [Quick Start](#quick-start) · [Synergy Combos](#architecture-synergy-combos)
 
 ---
 
 ## Features
 
-- **6 Real-World Infrastructure Towers** (each with custom procedural 3D geometry & 3 visual upgrade tiers):
-  - **CDN Edge Node** — Ultra-long range sniping; 2× damage against `GET /api` read traffic.
-  - **WAF Firewall** — Rapid scrubbing pulses; 2.5× damage against `SYN Flood` DDoS & web crawlers.
-  - **Redis Cache Cluster** — Multi-target cache-hit beams; refunds `+$3` cloud budget per cache-hit kill.
-  - **Rate Limiter** — Token-bucket AoE shockwave that slows bursts by 50% and smooths downstream load.
-  - **Kafka Message Queue** — Peak-shaving splash orbs that shred dense `POST /seckill` Flash-Sale clusters.
-  - **DB Read Shard** — Armor-piercing railgun built specifically for `SELECT * JOIN` Slow SQL & Bosses.
-- **Live SRE Telemetry HUD**: Real-time **DB SLA (%)**, **QPS**, **P99 Latency (ms)**, **Cache Hit Rate**, and **5xx Error Rate**.
-- **10 Handcrafted Traffic Waves + Endless Auto-Scaling Mode** — culminates in the **P0 BOSS: 11.11 Midnight Peak Tsunami**.
-- **Bilingual (`中文 / EN`)** one-click toggle, Bloom post-processing toggle (runs smoothly even on integrated GPUs), and procedural Web Audio SFX.
+- **6 Iconic 3D Infrastructure Models** (procedurally crafted to match real-world architectures, with 3 visual upgrade tiers):
+  - **CDN Edge Node** — Wireframe global PoP hologram + satellite relay dish; 2× damage against `GET /api` reads.
+  - **WAF Firewall** — Glowing brick energy barrier wall + shield emblem + sweeping laser scanner; 2.5× damage against `SYN Flood` DDoS & bots.
+  - **Redis Cluster** — 3-node Master/Replica topology with live replication beams & floating memory platters; multi-target hit + cloud budget refund.
+  - **Rate Limiter** — Translucent Token Bucket with animated golden token discs; AoE 50% slow shockwave.
+  - **Kafka Message Queue** — 3-partition broker pipeline with **densest-cluster centroid AoE targeting** to shred `POST /seckill` Flash-Sale swarms.
+  - **DB Read Shard** — Primary + 2 Read Replica database cylinders + railgun; ignores armor on `SELECT * JOIN` Slow SQL & Bosses.
+- **Architecture Synergy Combos & 3D Energy Links**: Place complementary nodes within 2.5 tiles to form pulsing 3D synergy links and unlock real stat buffs (with live hover preview lines before building!).
+- **Interactive Blueprint Hints (`💡 Hints`)**: Built-in reference layouts that project pulsing holographic markers directly onto recommended 3D datacenter tiles.
+- **Per-Tower Targeting Algorithms**: Switch any node between `Smart Counter`, `First in Lane`, `Highest HP`, and `Densest Cluster`.
+- **Auto-Region Bilingual UI (`中文 / EN`)**: Automatically selects Chinese or English based on locale/timezone, with one-click switching + live GitHub `⭐ Star` header badge.
+
+## Architecture Synergy Combos
+
+| Synergy | Components (≤ 2.5 tiles) | Bonus |
+|---|---|---|
+| **Edge Security Shield** | `CDN` + `WAF` | +25% Fire Rate · +16% Range · +15% DMG |
+| **Multi-Tier Cache** | `CDN` + `Redis` | +22% DMG · +1 Target · +$2 Hit Refund |
+| **Peak-Shaving Pipeline** | `Rate Limiter` + `Kafka` | +28% DMG · +35% Splash Radius · +1.1s Slow |
+| **Read/Write Separation** | `Redis` + `DB Shard` | +32% Piercing DMG · +18% Fire Rate |
+| **Horizontal Cluster** | `2× Redis` / `Kafka` / `Shard` | +20% Cluster DMG · +16% Fire Rate |
 
 ## Architecture Mapping
 

@@ -5,10 +5,13 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { sound } from './audio';
 import {
+  BLUEPRINTS,
   INITIAL_BUDGET,
   MAX_DB_HP,
   PATH_TILES,
   PATH_TILE_SET,
+  SYNERGY_CONFIGS,
+  SYNERGY_ORDER,
   TILE_SIZE,
   TOWER_CONFIGS,
   TRAFFIC_CONFIGS,
@@ -19,6 +22,7 @@ import {
 } from './config';
 import {
   buildDatacenterEnvironment,
+  createBlueprintMarker,
   createEnemyModel,
   createTowerModel,
   type EnemyMeshHandles,
@@ -26,8 +30,11 @@ import {
   type TowerMeshHandles,
 } from './models';
 import type {
+  BlueprintId,
   GamePhase,
   SelectedTowerInfo,
+  SynergyId,
+  TargetStrategy,
   TelemetrySnapshot,
   TowerType,
   TrafficType,
@@ -45,10 +52,27 @@ interface TowerInstance {
   damage: number;
   range: number;
   fireRate: number;
+  strategy: TargetStrategy;
+  synergies: SynergyId[];
+  dmgMult: number;
+  rateMult: number;
+  rangeMult: number;
+  splashMult: number;
+  extraTargets: number;
+  extraCacheBonus: number;
+  extraSlowDuration: number;
   cooldown: number;
   kills: number;
   totalSpent: number;
   mesh: TowerMeshHandles;
+}
+
+interface SynergyLinkVisual {
+  mesh: THREE.Mesh;
+  pulse: THREE.Mesh;
+  start: THREE.Vector3;
+  end: THREE.Vector3;
+  progress: number;
 }
 
 interface EnemyInstance {
@@ -145,6 +169,20 @@ export class ScaleDefenseGame {
 
   private rangeRing: THREE.Mesh;
   private hoverPadHighlight: THREE.Mesh;
+
+  // Synergy 3D links & Blueprint hint overlay
+  private synergyLinksGroup = new THREE.Group();
+  private synergyLinks: SynergyLinkVisual[] = [];
+  private previewLinksGroup = new THREE.Group();
+  private blueprintGroup = new THREE.Group();
+  private activeBlueprintId: BlueprintId | null = null;
+  private activeSynergyCounts: Record<SynergyId, number> = {
+    edge_shield: 0,
+    multi_cache: 0,
+    peak_shaving: 0,
+    rw_split: 0,
+    horizontal_cluster: 0,
+  };
 
   // Game state
   private phase: GamePhase = 'title';
@@ -264,6 +302,10 @@ export class ScaleDefenseGame {
     this.hoverPadHighlight.visible = false;
     this.scene.add(this.hoverPadHighlight);
 
+    this.scene.add(this.synergyLinksGroup);
+    this.scene.add(this.previewLinksGroup);
+    this.scene.add(this.blueprintGroup);
+
     this.bindEvents();
     this.emitTelemetry(true);
     this.loop();
@@ -342,13 +384,17 @@ export class ScaleDefenseGame {
         this.rangeRing.scale.setScalar(cfg.range);
         (this.rangeRing.material as THREE.MeshBasicMaterial).color.setHex(valid ? cfg.color : 0xef4444);
         this.rangeRing.visible = true;
+
+        this.updatePreviewSynergyLinks(this.buildModeType, new THREE.Vector3(wp.x, 0.55, wp.z), valid);
       } else {
+        this.clearGroup(this.previewLinksGroup);
         this.hoverPadHighlight.position.set(wp.x, 0.08, wp.z);
         (this.hoverPadHighlight.material as THREE.MeshBasicMaterial).color.setHex(0x38bdf8);
         this.hoverPadHighlight.visible = true;
       }
     } else {
       this.hoverPadHighlight.visible = false;
+      this.clearGroup(this.previewLinksGroup);
       if (this.ghostHandles) this.ghostHandles.root.visible = false;
       if (!this.selectedTowerId) this.rangeRing.visible = false;
     }
@@ -450,6 +496,7 @@ export class ScaleDefenseGame {
     }
 
     this.buildModeType = type;
+    this.clearGroup(this.previewLinksGroup);
 
     if (type) {
       this.selectTower(null);
@@ -463,6 +510,23 @@ export class ScaleDefenseGame {
 
   public getBuildMode(): TowerType | null {
     return this.buildModeType;
+  }
+
+  public setHighlightedBlueprint(id: BlueprintId | null): void {
+    this.activeBlueprintId = id;
+    this.refreshBlueprintOverlay();
+  }
+
+  public getHighlightedBlueprint(): BlueprintId | null {
+    return this.activeBlueprintId;
+  }
+
+  public setSelectedTowerStrategy(strategy: TargetStrategy): void {
+    if (!this.selectedTowerId) return;
+    const t = this.towers.get(this.selectedTowerId);
+    if (!t) return;
+    t.strategy = strategy;
+    this.callbacks.onSelectionChange(this.toSelectedInfo(t));
   }
 
   public selectTower(id: string | null): void {
@@ -479,7 +543,7 @@ export class ScaleDefenseGame {
     }
     const cfg = TOWER_CONFIGS[t.type];
     this.rangeRing.position.set(t.worldPos.x, 0.2, t.worldPos.z);
-    this.rangeRing.scale.setScalar(t.range);
+    this.rangeRing.scale.setScalar(t.range * t.rangeMult);
     (this.rangeRing.material as THREE.MeshBasicMaterial).color.setHex(cfg.color);
     this.rangeRing.visible = true;
     this.callbacks.onSelectionChange(this.toSelectedInfo(t));
@@ -526,6 +590,8 @@ export class ScaleDefenseGame {
     this.scene.remove(t.mesh.root);
     this.towers.delete(t.id);
     this.towerByTile.delete(gridKey(t.gridX, t.gridZ));
+    this.recomputeSynergies(false);
+    this.refreshBlueprintOverlay();
     this.spawnBurst(t.worldPos.clone().add(new THREE.Vector3(0, 0.8, 0)), 0xfbbf24, 10);
     sound.playSell();
 
@@ -597,7 +663,25 @@ export class ScaleDefenseGame {
     this.recentKillsWindow = [];
     this.setBuildMode(null);
     this.selectTower(null);
+    this.clearGroup(this.synergyLinksGroup);
+    this.synergyLinks = [];
+    this.clearGroup(this.previewLinksGroup);
+    this.activeBlueprintId = null;
+    this.clearGroup(this.blueprintGroup);
+    this.activeSynergyCounts = {
+      edge_shield: 0,
+      multi_cache: 0,
+      peak_shaving: 0,
+      rw_split: 0,
+      horizontal_cluster: 0,
+    };
     this.updateDbVisuals();
+  }
+
+  private defaultStrategyFor(type: TowerType): TargetStrategy {
+    if (type === 'kafka') return 'cluster';
+    if (type === 'shard') return 'strongest';
+    return 'smart';
   }
 
   private tryBuildTower(type: TowerType, gx: number, gz: number): void {
@@ -628,6 +712,15 @@ export class ScaleDefenseGame {
       damage: cfg.damage,
       range: cfg.range,
       fireRate: cfg.fireRate,
+      strategy: this.defaultStrategyFor(type),
+      synergies: [],
+      dmgMult: 1,
+      rateMult: 1,
+      rangeMult: 1,
+      splashMult: 1,
+      extraTargets: 0,
+      extraCacheBonus: 0,
+      extraSlowDuration: 0,
       cooldown: 0,
       kills: 0,
       totalSpent: cfg.cost,
@@ -638,13 +731,184 @@ export class ScaleDefenseGame {
     this.towerByTile.set(key, inst);
     this.spawnBurst(new THREE.Vector3(wp.x, 0.85, wp.z), cfg.color, 10);
     sound.playBuild();
-    this.callbacks.onAlert('info', `PLACED:${type}`, '');
 
-    // Keep build mode active if player can still afford another, else clear
+    const newlyActivated = this.recomputeSynergies(true);
+    this.refreshBlueprintOverlay();
+    this.clearGroup(this.previewLinksGroup);
+
+    if (newlyActivated.length > 0) {
+      this.callbacks.onAlert('wave', `SYNERGY:${newlyActivated[0]}`, '');
+    } else {
+      this.callbacks.onAlert('info', `PLACED:${type}`, '');
+    }
+
     if (this.budget < cfg.cost) {
       this.setBuildMode(null);
     }
     this.emitTelemetry(true);
+  }
+
+  private clearGroup(group: THREE.Group): void {
+    while (group.children.length > 0) {
+      const child = group.children[0];
+      group.remove(child);
+    }
+  }
+
+  private matchSynergyPair(typeA: TowerType, typeB: TowerType, dist: number): SynergyId[] {
+    const matched: SynergyId[] = [];
+    for (const id of SYNERGY_ORDER) {
+      const def = SYNERGY_CONFIGS[id];
+      if (dist > def.maxDistance) continue;
+      if (def.pair === 'same_cluster') {
+        if (typeA === typeB && def.sameClusterTypes?.includes(typeA)) {
+          matched.push(id);
+        }
+      } else {
+        const [p1, p2] = def.pair;
+        if ((typeA === p1 && typeB === p2) || (typeA === p2 && typeB === p1)) {
+          matched.push(id);
+        }
+      }
+    }
+    return matched;
+  }
+
+  private createLinkTube(start: THREE.Vector3, end: THREE.Vector3, color: number, radius: number, opacity: number): THREE.Mesh {
+    const dir = new THREE.Vector3().subVectors(end, start);
+    const len = dir.length();
+    const geo = new THREE.CylinderGeometry(radius, radius, len, 6);
+    geo.translate(0, len / 2, 0);
+    geo.rotateX(Math.PI / 2);
+    const mesh = new THREE.Mesh(
+      geo,
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity }),
+    );
+    mesh.position.copy(start);
+    mesh.lookAt(end);
+    return mesh;
+  }
+
+  private recomputeSynergies(detectNew: boolean): SynergyId[] {
+    const prevCounts = { ...this.activeSynergyCounts };
+    const nextCounts: Record<SynergyId, number> = {
+      edge_shield: 0,
+      multi_cache: 0,
+      peak_shaving: 0,
+      rw_split: 0,
+      horizontal_cluster: 0,
+    };
+
+    const list = Array.from(this.towers.values());
+    const towerSynergySets = new Map<string, Set<SynergyId>>();
+    for (const t of list) {
+      towerSynergySets.set(t.id, new Set());
+      t.dmgMult = 1;
+      t.rateMult = 1;
+      t.rangeMult = 1;
+      t.splashMult = 1;
+      t.extraTargets = 0;
+      t.extraCacheBonus = 0;
+      t.extraSlowDuration = 0;
+    }
+
+    this.clearGroup(this.synergyLinksGroup);
+    this.synergyLinks = [];
+
+    for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) {
+        const a = list[i];
+        const b = list[j];
+        const dist = a.worldPos.distanceTo(b.worldPos);
+        const matches = this.matchSynergyPair(a.type, b.type, dist);
+        if (matches.length === 0) continue;
+
+        for (const synId of matches) {
+          nextCounts[synId] += 1;
+          towerSynergySets.get(a.id)!.add(synId);
+          towerSynergySets.get(b.id)!.add(synId);
+
+          const def = SYNERGY_CONFIGS[synId];
+          const pA = a.worldPos.clone().add(new THREE.Vector3(0, 0.52, 0));
+          const pB = b.worldPos.clone().add(new THREE.Vector3(0, 0.52, 0));
+          const tube = this.createLinkTube(pA, pB, def.color, 0.045, 0.72);
+          const pulse = new THREE.Mesh(
+            new THREE.SphereGeometry(0.11, 8, 8),
+            new THREE.MeshBasicMaterial({ color: 0xffffff }),
+          );
+          pulse.position.copy(pA);
+          this.synergyLinksGroup.add(tube, pulse);
+          this.synergyLinks.push({ mesh: tube, pulse, start: pA, end: pB, progress: (i + j) * 0.23 % 1 });
+        }
+      }
+    }
+
+    // Apply unique synergy bonuses per tower (prevents runaway stacking while rewarding smart multi-combo layouts)
+    for (const t of list) {
+      const set = towerSynergySets.get(t.id)!;
+      t.synergies = Array.from(set);
+      for (const synId of t.synergies) {
+        const def = SYNERGY_CONFIGS[synId];
+        t.dmgMult += def.dmgBonus;
+        t.rateMult += def.rateBonus;
+        t.rangeMult += def.rangeBonus;
+        if (def.splashBonus) t.splashMult += def.splashBonus;
+        if (def.extraTargets && t.type === 'redis') t.extraTargets += def.extraTargets;
+        if (def.extraCacheBonus && t.type === 'redis') t.extraCacheBonus += def.extraCacheBonus;
+        if (def.extraSlowDuration && t.type === 'limiter') t.extraSlowDuration += def.extraSlowDuration;
+      }
+    }
+
+    this.activeSynergyCounts = nextCounts;
+
+    // Update currently inspected tower UI & range ring
+    if (this.selectedTowerId) {
+      const sel = this.towers.get(this.selectedTowerId);
+      if (sel) {
+        this.rangeRing.scale.setScalar(sel.range * sel.rangeMult);
+        this.callbacks.onSelectionChange(this.toSelectedInfo(sel));
+      }
+    }
+
+    if (!detectNew) return [];
+    const newly: SynergyId[] = [];
+    for (const id of SYNERGY_ORDER) {
+      if (nextCounts[id] > prevCounts[id]) {
+        newly.push(id);
+      }
+    }
+    return newly;
+  }
+
+  private updatePreviewSynergyLinks(type: TowerType, hoverPos: THREE.Vector3, valid: boolean): void {
+    this.clearGroup(this.previewLinksGroup);
+    if (!valid) return;
+    for (const t of this.towers.values()) {
+      const dist = Math.hypot(t.worldPos.x - hoverPos.x, t.worldPos.z - hoverPos.z);
+      const matches = this.matchSynergyPair(type, t.type, dist);
+      if (matches.length > 0) {
+        const def = SYNERGY_CONFIGS[matches[0]];
+        const endPos = t.worldPos.clone().add(new THREE.Vector3(0, 0.55, 0));
+        const previewTube = this.createLinkTube(hoverPos, endPos, def.color, 0.06, 0.9);
+        this.previewLinksGroup.add(previewTube);
+      }
+    }
+  }
+
+  private refreshBlueprintOverlay(): void {
+    this.clearGroup(this.blueprintGroup);
+    if (!this.activeBlueprintId) return;
+    const bp = BLUEPRINTS.find((b) => b.id === this.activeBlueprintId);
+    if (!bp) return;
+
+    for (const slot of bp.slots) {
+      const existing = this.towerByTile.get(gridKey(slot.x, slot.z));
+      if (existing && existing.type === slot.tower) continue; // already built!
+      const wp = gridToWorld(slot.x, slot.z);
+      const marker = createBlueprintMarker(slot.tower);
+      marker.position.set(wp.x, 0, wp.z);
+      this.blueprintGroup.add(marker);
+    }
   }
 
   private getUpgradeCost(t: TowerInstance): number {
@@ -658,9 +922,14 @@ export class ScaleDefenseGame {
       type: t.type,
       level: t.level,
       maxLevel: t.maxLevel,
-      damage: t.damage,
-      range: t.range,
-      fireRate: t.fireRate,
+      baseDamage: t.damage,
+      effectiveDamage: Math.round(t.damage * t.dmgMult),
+      baseRange: t.range,
+      effectiveRange: Number((t.range * t.rangeMult).toFixed(2)),
+      baseFireRate: t.fireRate,
+      effectiveFireRate: Number((t.fireRate * t.rateMult).toFixed(2)),
+      strategy: t.strategy,
+      synergies: t.synergies,
       kills: t.kills,
       upgradeCost: t.level < t.maxLevel ? this.getUpgradeCost(t) : null,
       sellValue: Math.floor(t.totalSpent * 0.75),
@@ -812,12 +1081,48 @@ export class ScaleDefenseGame {
     }
   }
 
+  private findBestClusterTarget(inRange: EnemyInstance[], splashRadius: number): { lead: EnemyInstance; centroid: THREE.Vector3 } {
+    let bestLead = inRange[0];
+    let bestScore = -1;
+    let bestCentroid = inRange[0].mesh.root.position.clone();
+
+    for (const candidate of inRange) {
+      let neighbors = 0;
+      let sumX = 0;
+      let sumZ = 0;
+      const cx = candidate.mesh.root.position.x;
+      const cz = candidate.mesh.root.position.z;
+
+      for (const other of this.enemies) {
+        if (other.dead) continue;
+        const d = Math.hypot(other.mesh.root.position.x - cx, other.mesh.root.position.z - cz);
+        if (d <= splashRadius) {
+          neighbors += 1;
+          sumX += other.mesh.root.position.x;
+          sumZ += other.mesh.root.position.z;
+        }
+      }
+
+      const score = neighbors * 100 + candidate.distanceTraveled;
+      if (score > bestScore) {
+        bestScore = score;
+        bestLead = candidate;
+        bestCentroid = new THREE.Vector3(sumX / neighbors, 0.75, sumZ / neighbors);
+      }
+    }
+
+    return { lead: bestLead, centroid: bestCentroid };
+  }
+
   private updateTowers(dt: number): void {
     for (const t of this.towers.values()) {
       // Idle animations
       for (const sp of t.mesh.spinners) {
         sp.rotation.y += dt * 1.9;
         if (t.type === 'kafka') sp.rotation.z += dt * 1.4;
+      }
+      for (const bob of t.mesh.bobbers) {
+        bob.obj.position.y = bob.baseY + Math.sin(this.elapsed * 3.8 + bob.phase) * bob.amp;
       }
       for (const ring of t.mesh.tierRings) {
         if (ring.visible) ring.rotation.z += dt * 1.2;
@@ -827,52 +1132,65 @@ export class ScaleDefenseGame {
       if (t.cooldown > 0 || this.enemies.length === 0) continue;
 
       const cfg = TOWER_CONFIGS[t.type];
+      const effRange = t.range * t.rangeMult;
+      const effDamage = t.damage * t.dmgMult;
+      const effFireRate = t.fireRate * t.rateMult;
+
       const inRange = this.enemies.filter((e) => {
         if (e.dead) return false;
         const dx = e.mesh.root.position.x - t.worldPos.x;
         const dz = e.mesh.root.position.z - t.worldPos.z;
-        return dx * dx + dz * dz <= t.range * t.range;
+        return dx * dx + dz * dz <= effRange * effRange;
       });
 
       if (inRange.length === 0) continue;
 
-      // Sort: prefer targets countered by this tower, then furthest along path
-      inRange.sort((a, b) => {
-        const multA = cfg.multipliers[a.type] ?? 1;
-        const multB = cfg.multipliers[b.type] ?? 1;
-        const scoreA = a.distanceTraveled + (multA > 1.3 ? 12 : 0) + (a.isBoss && t.type === 'shard' ? 25 : 0);
-        const scoreB = b.distanceTraveled + (multB > 1.3 ? 12 : 0) + (b.isBoss && t.type === 'shard' ? 25 : 0);
-        return scoreB - scoreA;
-      });
+      // Apply per-tower targeting algorithm
+      if (t.strategy === 'first') {
+        inRange.sort((a, b) => b.distanceTraveled - a.distanceTraveled);
+      } else if (t.strategy === 'strongest') {
+        inRange.sort((a, b) => (b.hp - a.hp) || (b.distanceTraveled - a.distanceTraveled));
+      } else {
+        // 'smart' (and fallback before cluster centroid calculation)
+        inRange.sort((a, b) => {
+          const multA = cfg.multipliers[a.type] ?? 1;
+          const multB = cfg.multipliers[b.type] ?? 1;
+          const scoreA = a.distanceTraveled + (multA > 1.3 ? 16 : 0) + (a.isBoss && t.type === 'shard' ? 30 : 0);
+          const scoreB = b.distanceTraveled + (multB > 1.3 ? 16 : 0) + (b.isBoss && t.type === 'shard' ? 30 : 0);
+          return scoreB - scoreA;
+        });
+      }
 
-      const primary = inRange[0];
+      const splashR = ((cfg.splashRadius ?? 3.0) + (t.level - 1) * 0.45) * t.splashMult;
+      const clusterPick = t.strategy === 'cluster' ? this.findBestClusterTarget(inRange, splashR) : null;
+      const primary = clusterPick ? clusterPick.lead : inRange[0];
       const muzzle = t.worldPos.clone().add(t.mesh.muzzleOffset);
 
-      // Aim turret at target
+      // Aim turret at target (Redis cluster & Token Bucket are omnidirectional)
       if (t.type !== 'limiter' && t.type !== 'redis') {
-        const aimAngle = Math.atan2(
-          primary.mesh.root.position.x - t.worldPos.x,
-          primary.mesh.root.position.z - t.worldPos.z,
-        );
+        const aimPos = clusterPick ? clusterPick.centroid : primary.mesh.root.position;
+        const aimAngle = Math.atan2(aimPos.x - t.worldPos.x, aimPos.z - t.worldPos.z);
         t.mesh.turret.rotation.y = aimAngle;
       }
 
-      t.cooldown = 1 / t.fireRate;
+      t.cooldown = 1 / effFireRate;
       sound.playShot(t.type);
 
       if (t.type === 'limiter') {
         // AoE Token-Bucket Shockwave
-        this.spawnShockwave(t.worldPos.clone().add(new THREE.Vector3(0, 0.25, 0)), t.range, cfg.color);
-        const slowFactor = Math.max(0.32, (cfg.slowFactor ?? 0.5) - (t.level - 1) * 0.06);
+        this.spawnShockwave(t.worldPos.clone().add(new THREE.Vector3(0, 0.25, 0)), effRange, cfg.color);
+        const slowFactor = Math.max(0.3, (cfg.slowFactor ?? 0.5) - (t.level - 1) * 0.06);
+        const slowDur = (cfg.slowDuration ?? 2.2) + t.extraSlowDuration;
         for (const target of inRange) {
           target.slowFactor = Math.min(target.slowFactor, slowFactor);
-          target.slowTimer = Math.max(target.slowTimer, cfg.slowDuration ?? 2.2);
-          this.applyDamage(t, target, t.damage);
+          target.slowTimer = Math.max(target.slowTimer, slowDur);
+          this.applyDamage(t, target, effDamage);
         }
       } else if (t.type === 'kafka') {
-        // Explosive Splash Orb
-        const targetPos = primary.mesh.root.position.clone().add(new THREE.Vector3(0, 0.75, 0));
-        const splashR = (cfg.splashRadius ?? 3.0) + (t.level - 1) * 0.45;
+        // Explosive Splash Orb targeting densest cluster centroid when strategy === 'cluster'
+        const targetPos = clusterPick
+          ? clusterPick.centroid
+          : primary.mesh.root.position.clone().add(new THREE.Vector3(0, 0.75, 0));
         this.spawnProjectile(muzzle, targetPos, cfg.color, 0.22, () => {
           this.spawnShockwave(new THREE.Vector3(targetPos.x, 0.25, targetPos.z), splashR, cfg.color);
           this.spawnBurst(targetPos, cfg.color, 10);
@@ -880,18 +1198,18 @@ export class ScaleDefenseGame {
             if (candidate.dead) continue;
             const d = Math.hypot(candidate.mesh.root.position.x - targetPos.x, candidate.mesh.root.position.z - targetPos.z);
             if (d <= splashR) {
-              this.applyDamage(t, candidate, t.damage);
+              this.applyDamage(t, candidate, effDamage);
             }
           }
         });
       } else {
         // Instant cyber laser beam(s)
-        const maxTargets = (cfg.multiTarget ?? 1) + (t.type === 'redis' && t.level >= 3 ? 1 : 0);
+        const maxTargets = (cfg.multiTarget ?? 1) + t.extraTargets + (t.type === 'redis' && t.level >= 3 ? 1 : 0);
         const chosen = inRange.slice(0, maxTargets);
         for (const target of chosen) {
           const hitPos = target.mesh.root.position.clone().add(new THREE.Vector3(0, target.isBoss ? 1.5 : 0.75, 0));
           this.spawnBeam(muzzle, hitPos, cfg.color, t.type === 'shard' ? 0.14 : 0.06, t.type === 'shard' ? 0.22 : 0.11);
-          this.applyDamage(t, target, t.damage);
+          this.applyDamage(t, target, effDamage);
         }
       }
     }
@@ -925,7 +1243,7 @@ export class ScaleDefenseGame {
         this.cacheHits += 1;
       }
       if (cfg.cacheBonus) {
-        earned += cfg.cacheBonus + (tower.level - 1);
+        earned += cfg.cacheBonus + tower.extraCacheBonus + (tower.level - 1);
       }
       this.budget += earned;
 
@@ -1087,6 +1405,17 @@ export class ScaleDefenseGame {
     this.env.rackLeds.forEach((mat, i) => {
       mat.emissiveIntensity = 0.8 + Math.sin(this.elapsed * 3.5 + i * 1.3) * 0.55;
     });
+
+    // Animate glowing data pulses traveling along active 3D Synergy Links
+    for (const link of this.synergyLinks) {
+      link.progress = (link.progress + dt * 0.85) % 1;
+      link.pulse.position.lerpVectors(link.start, link.end, link.progress);
+    }
+
+    // Gentle pulse on 3D Blueprint Hint markers
+    for (const marker of this.blueprintGroup.children) {
+      marker.rotation.y += dt * 0.9;
+    }
   }
 
   private updateDbVisuals(): void {
@@ -1133,6 +1462,7 @@ export class ScaleDefenseGame {
       paused: this.paused,
       speed: this.speed,
       phase: this.phase,
+      activeSynergies: { ...this.activeSynergyCounts },
       activeBoss: boss
         ? {
             nameZh: '双11 零点流量洪峰 (P0)',

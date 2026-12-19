@@ -16,6 +16,23 @@
           <span class="brand-dot"></span>
           <span class="brand-title">ScaleDefense 3D</span>
           <span class="brand-badge" data-i18n="subtitle">高并发架构塔防</span>
+          <a
+            class="star-badge"
+            id="github-star-link"
+            href="https://github.com/liukun2634/scale-defense-3d"
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Star on GitHub"
+          >
+            <svg class="star-icon" viewBox="0 0 16 16" aria-hidden="true">
+              <path
+                fill="currentColor"
+                d="M8 .25a.75.75 0 0 1 .673.418l1.882 3.815 4.21.612a.75.75 0 0 1 .416 1.279l-3.046 2.97.719 4.192a.751.751 0 0 1-1.088.791L8 12.347l-3.766 1.98a.75.75 0 0 1-1.088-.79l.72-4.194L.818 6.374a.75.75 0 0 1 .416-1.28l4.21-.611L7.327.668A.75.75 0 0 1 8 .25Z"
+              />
+            </svg>
+            <span data-i18n="starLabel">Star</span>
+            <span class="star-count" id="github-star-count">★</span>
+          </a>
         </div>
 
         <div class="telemetry-strip">
@@ -50,7 +67,8 @@
         </div>
 
         <div class="control-strip">
-          <button class="ctrl-btn primary" id="btn-next-wave" data-i18n="startWave">发射下一波</button>
+          <button class="ctrl-btn primary" id="btn-next-wave" data-i18n="startWave">发起下一波</button>
+          <button class="ctrl-btn hint-trigger" id="btn-hints" data-i18n="hintsBtn">💡 架构参考</button>
           <button class="ctrl-btn" id="btn-speed" title="Speed">1x</button>
           <button class="ctrl-btn" id="btn-pause" title="Pause">⏸</button>
           <button class="ctrl-btn" id="btn-camera" title="Reset Camera">🎥</button>
@@ -81,6 +99,24 @@
         </div>
       </div>
 
+      <!-- Architecture Blueprints & Synergy Hints Drawer -->
+      <aside class="hints-drawer hidden" id="hints-drawer">
+        <div class="hints-header">
+          <div>
+            <div class="hints-title" data-i18n="hintsTitle">架构组合与推荐蓝图 (Hints)</div>
+            <div class="hints-sub" data-i18n="hintsSub">相邻部署（2.5 格内）自动建立 3D 能量链路并叠加真实属性加成</div>
+          </div>
+          <button class="icon-close" id="btn-close-hints">✕</button>
+        </div>
+        <div class="hints-section-label" data-i18n="synergiesHeading">协同架构组合 (Synergy Combos)</div>
+        <div class="synergy-list" id="synergy-list"></div>
+        <div class="hints-section-row">
+          <span class="hints-section-label" data-i18n="blueprintsHeading">推荐参考配置（点击高亮 3D 机房点位）</span>
+          <button class="mini-link-btn" id="btn-clear-blueprint" data-i18n="clearHints">清除高亮</button>
+        </div>
+        <div class="blueprint-list" id="blueprint-list"></div>
+      </aside>
+
       <!-- Selected Tower Inspector (floating right) -->
       <aside class="inspector-panel hidden" id="inspector-panel">
         <div class="inspector-header">
@@ -91,6 +127,14 @@
           <button class="icon-close" id="btn-close-insp">✕</button>
         </div>
         <div class="inspector-desc" id="insp-desc"></div>
+        <div class="inspector-synergies">
+          <div class="sub-label" data-i18n="synergyLabel">已激活架构组合</div>
+          <div class="synergy-chips" id="insp-synergies"></div>
+        </div>
+        <div class="inspector-strategy">
+          <div class="sub-label" data-i18n="strategyLabel">调度算法</div>
+          <div class="strategy-pills" id="insp-strategy-pills"></div>
+        </div>
         <div class="inspector-stats">
           <div class="stat-row"><span data-i18n="dmg">单次处理力</span><strong id="insp-dmg">0</strong></div>
           <div class="stat-row"><span data-i18n="range">覆盖半径</span><strong id="insp-range">0</strong></div>

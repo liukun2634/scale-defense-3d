@@ -1,4 +1,14 @@
-import type { GridCoord, TowerConfig, TowerType, TrafficConfig, TrafficType, WaveConfig } from './types';
+import type {
+  BlueprintConfig,
+  GridCoord,
+  SynergyDefinition,
+  SynergyId,
+  TowerConfig,
+  TowerType,
+  TrafficConfig,
+  TrafficType,
+  WaveConfig,
+} from './types';
 
 export const GRID_COLS = 16;
 export const GRID_ROWS = 12;
@@ -129,6 +139,103 @@ export const TOWER_CONFIGS: Record<TowerType, TowerConfig> = {
   },
 };
 
+export const SYNERGY_ORDER: SynergyId[] = [
+  'edge_shield',
+  'multi_cache',
+  'peak_shaving',
+  'rw_split',
+  'horizontal_cluster',
+];
+
+export const SYNERGY_CONFIGS: Record<SynergyId, SynergyDefinition> = {
+  edge_shield: {
+    id: 'edge_shield',
+    color: 0x38bdf8,
+    colorHex: '#38bdf8',
+    pair: ['cdn', 'waf'],
+    maxDistance: 5.2,
+    dmgBonus: 0.15,
+    rateBonus: 0.25,
+    rangeBonus: 0.16,
+  },
+  multi_cache: {
+    id: 'multi_cache',
+    color: 0xf43f5e,
+    colorHex: '#f43f5e',
+    pair: ['cdn', 'redis'],
+    maxDistance: 5.2,
+    dmgBonus: 0.22,
+    rateBonus: 0.12,
+    rangeBonus: 0.08,
+    extraTargets: 1,
+    extraCacheBonus: 2,
+  },
+  peak_shaving: {
+    id: 'peak_shaving',
+    color: 0xc084fc,
+    colorHex: '#c084fc',
+    pair: ['limiter', 'kafka'],
+    maxDistance: 5.2,
+    dmgBonus: 0.28,
+    rateBonus: 0.15,
+    rangeBonus: 0.1,
+    splashBonus: 0.35,
+    extraSlowDuration: 1.1,
+  },
+  rw_split: {
+    id: 'rw_split',
+    color: 0x10b981,
+    colorHex: '#10b981',
+    pair: ['redis', 'shard'],
+    maxDistance: 5.2,
+    dmgBonus: 0.32,
+    rateBonus: 0.18,
+    rangeBonus: 0.08,
+  },
+  horizontal_cluster: {
+    id: 'horizontal_cluster',
+    color: 0xfbbf24,
+    colorHex: '#fbbf24',
+    pair: 'same_cluster',
+    sameClusterTypes: ['redis', 'kafka', 'shard'],
+    maxDistance: 4.4,
+    dmgBonus: 0.2,
+    rateBonus: 0.16,
+    rangeBonus: 0.06,
+  },
+};
+
+export const BLUEPRINTS: BlueprintConfig[] = [
+  {
+    id: 'opener_cache',
+    synergies: ['edge_shield', 'multi_cache'],
+    slots: [
+      { x: 3, z: 3, tower: 'waf' },
+      { x: 5, z: 3, tower: 'cdn' },
+      { x: 5, z: 4, tower: 'redis' },
+    ],
+  },
+  {
+    id: 'seckill_shave',
+    synergies: ['peak_shaving', 'horizontal_cluster'],
+    slots: [
+      { x: 6, z: 7, tower: 'limiter' },
+      { x: 6, z: 5, tower: 'kafka' },
+      { x: 7, z: 5, tower: 'kafka' },
+    ],
+  },
+  {
+    id: 'boss_breaker',
+    synergies: ['rw_split', 'horizontal_cluster'],
+    slots: [
+      { x: 10, z: 4, tower: 'redis' },
+      { x: 10, z: 5, tower: 'shard' },
+      { x: 11, z: 5, tower: 'shard' },
+      { x: 10, z: 6, tower: 'limiter' },
+    ],
+  },
+];
+
 export const TRAFFIC_CONFIGS: Record<TrafficType, TrafficConfig> = {
   read: {
     type: 'read',
@@ -194,8 +301,8 @@ export const WAVES: WaveConfig[] = [
     wave: 1,
     nameZh: '服务上线 · 正常读流量',
     nameEn: 'Production Launch · Read Traffic',
-    tipZh: '在入口拐角部署 CDN 边缘节点 或 Redis 缓存，快速消化 GET 请求并积累预算。',
-    tipEn: 'Deploy CDN Edge or Redis Cache near corners to absorb GET traffic and earn budget.',
+    tipZh: '提示：把 CDN 与 Redis 紧挨部署在入口拐角，可激活「多级缓存」组合加成！',
+    tipEn: 'Hint: Place CDN next to Redis near the first turn to activate Multi-Tier Cache synergy!',
     rewardBonus: 45,
     groups: [{ type: 'read', count: 10, interval: 0.85 }],
   },
@@ -203,8 +310,8 @@ export const WAVES: WaveConfig[] = [
     wave: 2,
     nameZh: '早高峰 + 静态资源激增',
     nameEn: 'Morning Peak · Read Surge',
-    tipZh: 'Redis 缓存可同时命中多条读请求，击杀还能返还额外预算。',
-    tipEn: 'Redis hits multiple targets at once and grants +$3 bonus budget per kill.',
+    tipZh: 'Redis 激活多级缓存组合后可同时命中 3 条请求，每击杀返还 +$5 云预算。',
+    tipEn: 'With Multi-Tier Cache active, Redis hits 3 targets at once and refunds +$5/kill.',
     rewardBonus: 55,
     groups: [
       { type: 'read', count: 14, interval: 0.65, delayAfter: 1.4 },
@@ -215,8 +322,8 @@ export const WAVES: WaveConfig[] = [
     wave: 3,
     nameZh: '恶意爬虫扫描风暴',
     nameEn: 'Bot & Crawler Scraping Storm',
-    tipZh: '高速爬虫正在抓取接口！部署 WAF 防火墙（2.4x 克制）精准清洗。',
-    tipEn: 'Fast scrapers incoming! WAF Firewall deals 2.4x damage to Crawlers.',
+    tipZh: '把 WAF 防火墙贴近 CDN 部署可激活「边缘安全清洗」(+25% 射速/+16% 射程)！',
+    tipEn: 'Place WAF Firewall beside CDN for Edge Shield (+25% fire rate / +16% range)!',
     rewardBonus: 65,
     groups: [
       { type: 'crawler', count: 12, interval: 0.55, delayAfter: 1.2 },
@@ -227,8 +334,8 @@ export const WAVES: WaveConfig[] = [
     wave: 4,
     nameZh: 'SYN Flood DDoS 攻击',
     nameEn: 'SYN Flood DDoS Attack',
-    tipZh: '高密度 DDoS 洪泛来袭！WAF + Rate Limiter 限流器减速组合效果极佳。',
-    tipEn: 'Dense DDoS swarm detected! Pair WAF with Rate Limiter AoE slow.',
+    tipZh: '高密度 DDoS 来袭！WAF 边缘清洗 + Rate Limiter 令牌桶减速可防穿透。',
+    tipEn: 'Dense DDoS swarm! Combine WAF Edge Shield with Rate Limiter AoE slow.',
     rewardBonus: 75,
     groups: [
       { type: 'ddos', count: 24, interval: 0.28, delayAfter: 1.5 },
@@ -239,8 +346,8 @@ export const WAVES: WaveConfig[] = [
     wave: 5,
     nameZh: '整点秒杀洪峰 (POST /seckill)',
     nameEn: 'Flash-Sale Burst Spike',
-    tipZh: '高并发秒杀集群逼近！Kafka 消息队列的范围削峰溅射可瞬间清场。',
-    tipEn: 'Flash-Sale clusters surging! Kafka Queue splash AoE shreds dense bursts.',
+    tipZh: '在中路弯道相邻部署 限流器 + Kafka 激活「削峰填谷」(+35% 溅射范围 / +28% 伤害)！',
+    tipEn: 'Pair Rate Limiter + Kafka mid-lane for Peak-Shaving (+35% splash / +28% DMG)!',
     rewardBonus: 90,
     groups: [
       { type: 'flash', count: 14, interval: 0.42, delayAfter: 1.6 },
@@ -251,8 +358,8 @@ export const WAVES: WaveConfig[] = [
     wave: 6,
     nameZh: '慢 SQL 锁表危机',
     nameEn: 'Slow SQL Lock Contention',
-    tipZh: '重甲慢查询（SELECT * JOIN）会无视小额伤害！部署 DB 读写分片破甲击穿。',
-    tipEn: 'Armored Slow SQL queries resist light hits! Build DB Read Shards to pierce armor.',
+    tipZh: '把 DB 读写分片贴近 Redis 激活「读写分离」(+32% 破甲输出)，专治慢查询！',
+    tipEn: 'Place DB Shard next to Redis for R/W Split (+32% armor-piercing DMG) vs Slow SQL!',
     rewardBonus: 105,
     groups: [
       { type: 'slowsql', count: 5, interval: 2.1, delayAfter: 1.2 },
@@ -263,8 +370,8 @@ export const WAVES: WaveConfig[] = [
     wave: 7,
     nameZh: '缓存击穿 · 混合压测',
     nameEn: 'Cache Stampede · Mixed Surge',
-    tipZh: '热点 Key 过期引发缓存击穿！升级核心弯道的 Redis 与限流器保持稳态。',
-    tipEn: 'Hot key expired! Scale up Redis and Rate Limiters on U-turn islands.',
+    tipZh: '相邻部署两个同款 Redis / Kafka / 分片节点可触发「同构集群扩容」连线加成！',
+    tipEn: 'Place 2+ identical Redis / Kafka / Shards together for Horizontal Cluster scaling!',
     rewardBonus: 115,
     groups: [
       { type: 'read', count: 18, interval: 0.3, delayAfter: 0.8 },
@@ -276,8 +383,8 @@ export const WAVES: WaveConfig[] = [
     wave: 8,
     nameZh: 'DDoS + 秒杀双线夹击',
     nameEn: 'Dual Storm: DDoS + Flash Sale',
-    tipZh: '前排 WAF 清洗 DDoS，中路 Kafka + 限流器削峰填谷，注意保护主库连接池！',
-    tipEn: 'WAF up front for DDoS, Kafka + Limiter mid-lane for Flash Sales!',
+    tipZh: '点右上角「💡 架构参考」可直接在 3D 机房高亮推荐组合点位。',
+    tipEn: 'Click "💡 Hints" in the top bar to highlight recommended synergy layouts on the 3D grid.',
     rewardBonus: 130,
     groups: [
       { type: 'ddos', count: 32, interval: 0.2, delayAfter: 0.9 },
@@ -289,8 +396,8 @@ export const WAVES: WaveConfig[] = [
     wave: 9,
     nameZh: '全链路极限压测',
     nameEn: 'Full-Stack Stress Tsunami',
-    tipZh: '大促前最后一次全链路演练，尽快将关键节点扩容到 Lv.3！',
-    tipEn: 'Final pre-midnight stress test — scale key nodes to Lv.3 before the Boss!',
+    tipZh: '大促前最后一次全链路演练，把分片集群设为「最高血量优先」准备迎战 Boss！',
+    tipEn: 'Final pre-Boss stress test — set DB Shards to "Highest HP" targeting for the Boss!',
     rewardBonus: 150,
     groups: [
       { type: 'slowsql', count: 6, interval: 1.4, delayAfter: 0.8 },
@@ -303,8 +410,8 @@ export const WAVES: WaveConfig[] = [
     wave: 10,
     nameZh: 'P0 BOSS · 双11 零点洪峰',
     nameEn: 'P0 BOSS · 11.11 Midnight Peak',
-    tipZh: '终极流量海啸降临！用限流器拖住 Boss，集中 DB 读写分片与 Lv.3 火力全开！',
-    tipEn: 'The Midnight Tsunami Boss is here! Slow it with Limiters and focus DB Shards!',
+    tipZh: '终极流量海啸降临！用限流器拖住 Boss，靠「读写分离 + 双分片集群」火力集火！',
+    tipEn: 'The Midnight Tsunami Boss is here! Slow with Limiters and focus R/W Split Shard clusters!',
     rewardBonus: 260,
     groups: [
       { type: 'ddos', count: 20, interval: 0.22, delayAfter: 1.0 },

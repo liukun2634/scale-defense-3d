@@ -6,6 +6,17 @@ export type TrafficType = 'read' | 'crawler' | 'ddos' | 'flash' | 'slowsql' | 'b
 
 export type GamePhase = 'title' | 'playing' | 'victory' | 'gameover';
 
+export type TargetStrategy = 'smart' | 'first' | 'strongest' | 'cluster';
+
+export type SynergyId =
+  | 'edge_shield'
+  | 'multi_cache'
+  | 'peak_shaving'
+  | 'rw_split'
+  | 'horizontal_cluster';
+
+export type BlueprintId = 'opener_cache' | 'seckill_shave' | 'boss_breaker';
+
 export interface GridCoord {
   x: number;
   z: number;
@@ -26,6 +37,34 @@ export interface TowerConfig {
   cacheBonus?: number; // bonus budget on kill
   multipliers: Partial<Record<TrafficType, number>>;
   shortcut: string;
+}
+
+export interface SynergyDefinition {
+  id: SynergyId;
+  color: number;
+  colorHex: string;
+  pair: [TowerType, TowerType] | 'same_cluster';
+  sameClusterTypes?: TowerType[];
+  maxDistance: number;
+  dmgBonus: number;
+  rateBonus: number;
+  rangeBonus: number;
+  splashBonus?: number;
+  extraTargets?: number;
+  extraCacheBonus?: number;
+  extraSlowDuration?: number;
+}
+
+export interface BlueprintSlot {
+  x: number;
+  z: number;
+  tower: TowerType;
+}
+
+export interface BlueprintConfig {
+  id: BlueprintId;
+  synergies: SynergyId[];
+  slots: BlueprintSlot[];
 }
 
 export interface TrafficConfig {
@@ -74,6 +113,7 @@ export interface TelemetrySnapshot {
   paused: boolean;
   speed: number;
   phase: GamePhase;
+  activeSynergies: Record<SynergyId, number>;
   activeBoss: { nameZh: string; nameEn: string; hp: number; maxHp: number } | null;
 }
 
@@ -82,9 +122,14 @@ export interface SelectedTowerInfo {
   type: TowerType;
   level: number;
   maxLevel: number;
-  damage: number;
-  range: number;
-  fireRate: number;
+  baseDamage: number;
+  effectiveDamage: number;
+  baseRange: number;
+  effectiveRange: number;
+  baseFireRate: number;
+  effectiveFireRate: number;
+  strategy: TargetStrategy;
+  synergies: SynergyId[];
   kills: number;
   upgradeCost: number | null;
   sellValue: number;

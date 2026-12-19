@@ -28,6 +28,7 @@ export interface TowerMeshHandles {
   root: THREE.Group;
   turret: THREE.Group;
   spinners: THREE.Object3D[];
+  bobbers: { obj: THREE.Object3D; baseY: number; phase: number; amp: number }[];
   muzzleOffset: THREE.Vector3;
   tierRings: THREE.Mesh[];
 }
@@ -325,154 +326,345 @@ export function createTowerModel(type: TowerType, isGhost = false): TowerMeshHan
   const root = new THREE.Group();
   const turret = new THREE.Group();
   const spinners: THREE.Object3D[] = [];
+  const bobbers: { obj: THREE.Object3D; baseY: number; phase: number; amp: number }[] = [];
   const tierRings: THREE.Mesh[] = [];
 
   const metalMat = new THREE.MeshStandardMaterial({
     color: 0x1e293b,
-    roughness: 0.35,
-    metalness: 0.75,
+    roughness: 0.32,
+    metalness: 0.78,
     transparent: isGhost,
     opacity: isGhost ? 0.5 : 1,
+  });
+
+  const darkChassisMat = new THREE.MeshStandardMaterial({
+    color: 0x0f172a,
+    roughness: 0.45,
+    metalness: 0.7,
+    transparent: isGhost,
+    opacity: isGhost ? 0.45 : 1,
   });
 
   const accentMat = new THREE.MeshStandardMaterial({
     color: cfg.color,
     emissive: cfg.color,
-    emissiveIntensity: isGhost ? 0.8 : 1.5,
-    roughness: 0.25,
-    metalness: 0.4,
+    emissiveIntensity: isGhost ? 0.8 : 1.55,
+    roughness: 0.22,
+    metalness: 0.38,
     transparent: isGhost,
-    opacity: isGhost ? 0.65 : 1,
+    opacity: isGhost ? 0.68 : 1,
   });
 
   // Base pedestal
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.72, 0.82, 0.26, 6), metalMat);
-  base.position.y = 0.27;
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(0.76, 0.84, 0.24, 8), darkChassisMat);
+  base.position.y = 0.26;
   base.castShadow = !isGhost;
   base.receiveShadow = !isGhost;
   root.add(base);
 
-  const baseTrim = new THREE.Mesh(new THREE.TorusGeometry(0.75, 0.035, 8, 6), accentMat);
+  const baseTrim = new THREE.Mesh(new THREE.TorusGeometry(0.78, 0.032, 8, 8), accentMat);
   baseTrim.rotation.x = Math.PI / 2;
-  baseTrim.position.y = 0.4;
+  baseTrim.position.y = 0.38;
   root.add(baseTrim);
 
   let muzzleY = 1.45;
 
   if (type === 'cdn') {
-    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.26, 1.0, 8), metalMat);
-    mast.position.y = 0.88;
+    // CDN Edge: Global Wireframe Hologram Globe + Satellite Relay Dish Array
+    const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.24, 0.78, 8), metalMat);
+    mast.position.y = 0.76;
     mast.castShadow = !isGhost;
     turret.add(mast);
 
-    const dish = new THREE.Mesh(new THREE.ConeGeometry(0.55, 0.32, 6, 1, true), accentMat);
-    dish.material = accentMat.clone();
-    (dish.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide;
-    dish.rotation.x = Math.PI / 2 + 0.35;
-    dish.position.set(0, 1.38, 0.14);
+    // Wireframe edge globe
+    const globe = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(0.38, 1),
+      new THREE.MeshBasicMaterial({
+        color: cfg.color,
+        wireframe: true,
+        transparent: true,
+        opacity: isGhost ? 0.5 : 0.9,
+      }),
+    );
+    globe.position.y = 1.48;
+    turret.add(globe);
+    spinners.push(globe);
+
+    const globeCore = new THREE.Mesh(new THREE.SphereGeometry(0.18, 12, 12), accentMat);
+    globeCore.position.y = 1.48;
+    turret.add(globeCore);
+
+    // Directional edge dish
+    const dishMat = accentMat.clone();
+    dishMat.side = THREE.DoubleSide;
+    const dish = new THREE.Mesh(new THREE.ConeGeometry(0.36, 0.22, 8, 1, true), dishMat);
+    dish.rotation.x = Math.PI / 2 + 0.3;
+    dish.position.set(0, 1.15, 0.38);
     turret.add(dish);
 
-    const spire = new THREE.Mesh(new THREE.OctahedronGeometry(0.2, 0), accentMat);
-    spire.position.set(0, 1.62, 0);
-    turret.add(spire);
-    spinners.push(spire);
-    muzzleY = 1.62;
-  } else if (type === 'waf') {
-    const bunker = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.6, 0.72, 8), metalMat);
-    bunker.position.y = 0.76;
-    bunker.castShadow = !isGhost;
-    turret.add(bunker);
-
-    const shieldRing = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.055, 8, 24), accentMat);
-    shieldRing.rotation.x = Math.PI / 2;
-    shieldRing.position.y = 1.05;
-    turret.add(shieldRing);
-    spinners.push(shieldRing);
-
-    const barrelL = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.1, 0.68), accentMat);
-    barrelL.position.set(-0.18, 1.24, 0.28);
-    const barrelR = barrelL.clone();
-    barrelR.position.x = 0.18;
-    turret.add(barrelL, barrelR);
-    muzzleY = 1.26;
-  } else if (type === 'redis') {
-    const core = new THREE.Mesh(new THREE.OctahedronGeometry(0.36, 0), accentMat);
-    core.position.y = 1.18;
-    turret.add(core);
-    spinners.push(core);
-
-    const orbitGroup = new THREE.Group();
-    orbitGroup.position.y = 1.18;
+    // Orbiting PoP edge satellites
+    const orbit = new THREE.Group();
+    orbit.position.y = 1.48;
     for (let i = 0; i < 3; i++) {
       const a = (i / 3) * Math.PI * 2;
-      const cube = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.22, 0.22), accentMat);
-      cube.position.set(Math.cos(a) * 0.56, Math.sin(a * 2) * 0.12, Math.sin(a) * 0.56);
-      orbitGroup.add(cube);
+      const sat = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 0.14), accentMat);
+      sat.position.set(Math.cos(a) * 0.62, Math.sin(a * 2) * 0.14, Math.sin(a) * 0.62);
+      orbit.add(sat);
     }
-    turret.add(orbitGroup);
-    spinners.push(orbitGroup);
-    muzzleY = 1.3;
+    turret.add(orbit);
+    spinners.push(orbit);
+    muzzleY = 1.55;
+  } else if (type === 'waf') {
+    // WAF Firewall: Armored Brick Energy Wall + Shield Emblem + Sweeping Laser Scanner
+    const pillarL = new THREE.Mesh(new THREE.BoxGeometry(0.16, 1.18, 0.34), metalMat);
+    pillarL.position.set(-0.56, 0.96, 0.06);
+    pillarL.castShadow = !isGhost;
+    const pillarR = pillarL.clone();
+    pillarR.position.x = 0.56;
+    turret.add(pillarL, pillarR);
+
+    // Glowing firewall brick matrix (3 rows of staggered bricks)
+    const brickMat = new THREE.MeshStandardMaterial({
+      color: 0xff4d4f,
+      emissive: 0xff3b30,
+      emissiveIntensity: isGhost ? 0.7 : 1.35,
+      roughness: 0.3,
+      transparent: isGhost,
+      opacity: isGhost ? 0.6 : 1,
+    });
+    for (let row = 0; row < 3; row++) {
+      const cols = row % 2 === 0 ? 3 : 2;
+      const brickW = row % 2 === 0 ? 0.3 : 0.44;
+      for (let col = 0; col < cols; col++) {
+        const brick = new THREE.Mesh(new THREE.BoxGeometry(brickW, 0.22, 0.14), brickMat);
+        const xOff = (col - (cols - 1) / 2) * (brickW + 0.05);
+        brick.position.set(xOff, 0.6 + row * 0.29, 0.08);
+        turret.add(brick);
+      }
+    }
+
+    // Armored front security shield emblem
+    const shield = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.18, 0.1, 6), metalMat);
+    shield.rotation.x = Math.PI / 2;
+    shield.position.set(0, 0.92, 0.22);
+    turret.add(shield);
+
+    const shieldCore = new THREE.Mesh(new THREE.OctahedronGeometry(0.13, 0), accentMat);
+    shieldCore.position.set(0, 0.92, 0.29);
+    turret.add(shieldCore);
+
+    // Vertically sweeping firewall laser scanner bar
+    const scanBar = new THREE.Mesh(
+      new THREE.BoxGeometry(1.18, 0.05, 0.08),
+      new THREE.MeshBasicMaterial({ color: 0xfbbf24 }),
+    );
+    scanBar.position.set(0, 0.92, 0.22);
+    turret.add(scanBar);
+    bobbers.push({ obj: scanBar, baseY: 0.94, phase: 0, amp: 0.36 });
+
+    // Top twin defense emitters
+    const cap = new THREE.Mesh(new THREE.BoxGeometry(1.26, 0.12, 0.32), metalMat);
+    cap.position.set(0, 1.54, 0.06);
+    turret.add(cap);
+    muzzleY = 1.38;
+  } else if (type === 'redis') {
+    // Redis Cluster: 3-Node Master + 2 Replicas Triangle with Glowing Replication Links & Memory Platters
+    const nodeCoords: [number, number, number][] = [
+      [0, -0.36, 0.95], // Master (taller)
+      [-0.42, 0.32, 0.68], // Replica A
+      [0.42, 0.32, 0.68], // Replica B
+    ];
+
+    const linkMat = new THREE.MeshBasicMaterial({
+      color: 0xff6b81,
+      transparent: true,
+      opacity: isGhost ? 0.5 : 0.9,
+    });
+
+    // Cluster nodes (rack + stacked Redis memory slabs)
+    nodeCoords.forEach(([nx, nz, nh], idx) => {
+      const rack = new THREE.Mesh(new THREE.BoxGeometry(0.34, nh, 0.34), metalMat);
+      rack.position.set(nx, 0.38 + nh / 2, nz);
+      rack.castShadow = !isGhost;
+      turret.add(rack);
+
+      // Stacked iconic crimson Redis memory discs on each node
+      const layers = idx === 0 ? 3 : 2;
+      for (let l = 0; l < layers; l++) {
+        const slab = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.08, 0.38), accentMat);
+        slab.position.set(nx, 0.52 + l * 0.24, nz);
+        turret.add(slab);
+      }
+
+      // Floating memory crystal over each cluster node
+      const crystal = new THREE.Mesh(new THREE.OctahedronGeometry(idx === 0 ? 0.16 : 0.11, 0), accentMat);
+      const cy = 0.56 + nh;
+      crystal.position.set(nx, cy, nz);
+      turret.add(crystal);
+      bobbers.push({ obj: crystal, baseY: cy, phase: idx * 2.1, amp: 0.08 });
+    });
+
+    // 3 glowing triangle replication links connecting Master <-> Replicas
+    const pairs: [number, number][] = [
+      [0, 1],
+      [1, 2],
+      [2, 0],
+    ];
+    for (const [aIdx, bIdx] of pairs) {
+      const a = new THREE.Vector3(nodeCoords[aIdx][0], 0.85, nodeCoords[aIdx][1]);
+      const b = new THREE.Vector3(nodeCoords[bIdx][0], 0.85, nodeCoords[bIdx][1]);
+      const len = a.distanceTo(b);
+      const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, len, 6), linkMat);
+      tube.position.copy(a).lerp(b, 0.5);
+      tube.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), b.clone().sub(a).normalize());
+      turret.add(tube);
+    }
+
+    // Center cluster sync halo
+    const syncRing = new THREE.Mesh(new THREE.TorusGeometry(0.24, 0.03, 8, 20), accentMat);
+    syncRing.rotation.x = Math.PI / 2;
+    syncRing.position.set(0, 1.48, 0);
+    turret.add(syncRing);
+    spinners.push(syncRing);
+    muzzleY = 1.48;
   } else if (type === 'limiter') {
-    const lowerCone = new THREE.Mesh(new THREE.ConeGeometry(0.46, 0.58, 12), metalMat);
-    lowerCone.position.y = 0.68;
-    turret.add(lowerCone);
+    // Rate Limiter: Transparent Token Bucket + Floating Golden Token Discs + Dual Traffic Pylons
+    const pylonL = new THREE.Mesh(new THREE.BoxGeometry(0.14, 1.15, 0.14), metalMat);
+    pylonL.position.set(-0.52, 0.94, 0);
+    const pylonR = pylonL.clone();
+    pylonR.position.x = 0.52;
+    turret.add(pylonL, pylonR);
 
-    const upperCone = new THREE.Mesh(new THREE.ConeGeometry(0.46, 0.58, 12), metalMat);
-    upperCone.rotation.x = Math.PI;
-    upperCone.position.y = 1.28;
-    turret.add(upperCone);
+    // Translucent glass token bucket cylinder
+    const glassMat = new THREE.MeshStandardMaterial({
+      color: 0xfef3c7,
+      emissive: 0xd97706,
+      emissiveIntensity: 0.35,
+      roughness: 0.15,
+      metalness: 0.2,
+      transparent: true,
+      opacity: isGhost ? 0.25 : 0.34,
+    });
+    const bucket = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.36, 0.92, 18), glassMat);
+    bucket.position.y = 0.92;
+    turret.add(bucket);
 
-    const pulseRing = new THREE.Mesh(new THREE.TorusGeometry(0.54, 0.06, 10, 24), accentMat);
-    pulseRing.rotation.x = Math.PI / 2;
-    pulseRing.position.y = 0.98;
-    turret.add(pulseRing);
-    spinners.push(pulseRing);
+    // Top & bottom golden bucket rims
+    const rimBottom = new THREE.Mesh(new THREE.TorusGeometry(0.38, 0.045, 8, 24), accentMat);
+    rimBottom.rotation.x = Math.PI / 2;
+    rimBottom.position.y = 0.48;
+    const rimTop = new THREE.Mesh(new THREE.TorusGeometry(0.44, 0.045, 8, 24), accentMat);
+    rimTop.rotation.x = Math.PI / 2;
+    rimTop.position.y = 1.38;
+    turret.add(rimBottom, rimTop);
+    spinners.push(rimTop);
 
-    const orb = new THREE.Mesh(new THREE.SphereGeometry(0.22, 14, 14), accentMat);
-    orb.position.y = 1.68;
-    turret.add(orb);
-    muzzleY = 1.05;
-  } else if (type === 'kafka') {
-    const body = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.65, 0.68), metalMat);
-    body.position.y = 0.72;
-    body.castShadow = !isGhost;
-    turret.add(body);
-
-    const ringBuffer = new THREE.Mesh(new THREE.TorusGeometry(0.52, 0.075, 12, 28), accentMat);
-    ringBuffer.position.y = 1.36;
-    turret.add(ringBuffer);
-    spinners.push(ringBuffer);
-
-    const podGroup = new THREE.Group();
-    podGroup.position.y = 1.36;
-    for (let i = 0; i < 3; i++) {
-      const angle = (i / 3) * Math.PI * 2;
-      const pod = new THREE.Mesh(new THREE.SphereGeometry(0.13, 10, 10), accentMat);
-      pod.position.set(Math.cos(angle) * 0.52, Math.sin(angle) * 0.52, 0);
-      podGroup.add(pod);
+    // 4 animated golden token coins floating inside the bucket
+    const tokenGeo = new THREE.CylinderGeometry(0.22, 0.22, 0.06, 16);
+    for (let i = 0; i < 4; i++) {
+      const token = new THREE.Mesh(tokenGeo, accentMat);
+      const baseY = 0.64 + i * 0.19;
+      token.position.y = baseY;
+      turret.add(token);
+      bobbers.push({ obj: token, baseY, phase: i * 1.1, amp: 0.05 });
     }
-    turret.add(podGroup);
-    spinners.push(podGroup);
-    muzzleY = 1.4;
+
+    muzzleY = 1.1;
+  } else if (type === 'kafka') {
+    // Kafka Queue: 3-Partition Horizontal Broker Channels with Streaming Message Packets + Hub Ring
+    const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.36, 0.92), metalMat);
+    chassis.position.y = 0.56;
+    chassis.castShadow = !isGhost;
+    turret.add(chassis);
+
+    // 3 parallel partition tubes (Partition 0, 1, 2)
+    for (let p = -1; p <= 1; p++) {
+      const pipe = new THREE.Mesh(
+        new THREE.BoxGeometry(0.16, 0.14, 1.08),
+        new THREE.MeshStandardMaterial({
+          color: 0x3b0764,
+          emissive: 0x7e22ce,
+          emissiveIntensity: 0.75,
+          transparent: isGhost,
+          opacity: isGhost ? 0.5 : 0.95,
+        }),
+      );
+      pipe.position.set(p * 0.29, 0.88, 0);
+      turret.add(pipe);
+
+      // Glowing message packet node riding each partition
+      const msg = new THREE.Mesh(new THREE.BoxGeometry(0.18, 0.18, 0.22), accentMat);
+      msg.position.set(p * 0.29, 1.05, p * 0.16);
+      turret.add(msg);
+      bobbers.push({ obj: msg, baseY: 1.06, phase: (p + 1) * 1.8, amp: 0.07 });
+    }
+
+    // Iconic Kafka broker ring & orbiting message pods
+    const brokerRing = new THREE.Mesh(new THREE.TorusGeometry(0.46, 0.055, 10, 28), accentMat);
+    brokerRing.position.y = 1.54;
+    turret.add(brokerRing);
+    spinners.push(brokerRing);
+
+    const podHub = new THREE.Group();
+    podHub.position.y = 1.54;
+    for (let i = 0; i < 3; i++) {
+      const a = (i / 3) * Math.PI * 2;
+      const pod = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 10), accentMat);
+      pod.position.set(Math.cos(a) * 0.46, Math.sin(a) * 0.46, 0);
+      podHub.add(pod);
+    }
+    turret.add(podHub);
+    spinners.push(podHub);
+    muzzleY = 1.55;
   } else if (type === 'shard') {
-    const monolithL = new THREE.Mesh(new THREE.BoxGeometry(0.28, 1.35, 0.45), metalMat);
-    monolithL.position.set(-0.28, 1.05, 0);
-    monolithL.castShadow = !isGhost;
-    const monolithR = monolithL.clone();
-    monolithR.position.x = 0.28;
-    turret.add(monolithL, monolithR);
+    // DB Read Shard: Primary + 2 Read Replica Stacked Database Cylinders + Shard Router Bridge + Railgun
+    const replicaMat = new THREE.MeshStandardMaterial({
+      color: 0x34d399,
+      emissive: 0x059669,
+      emissiveIntensity: isGhost ? 0.6 : 1.1,
+      roughness: 0.28,
+      metalness: 0.5,
+      transparent: isGhost,
+      opacity: isGhost ? 0.6 : 1,
+    });
 
-    const stripeL = new THREE.Mesh(new THREE.BoxGeometry(0.08, 1.1, 0.48), accentMat);
-    stripeL.position.set(-0.28, 1.05, 0);
-    const stripeR = stripeL.clone();
-    stripeR.position.x = 0.28;
-    turret.add(stripeL, stripeR);
+    const shardDefs: [number, number, number, number][] = [
+      [0, -0.22, 0.3, 3], // Primary Master Shard (back center)
+      [-0.4, 0.28, 0.23, 2], // Read Replica 1
+      [0.4, 0.28, 0.23, 2], // Read Replica 2
+    ];
 
-    const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.11, 0.14, 0.95, 12), accentMat);
+    for (const [sx, sz, radius, platters] of shardDefs) {
+      for (let i = 0; i < platters; i++) {
+        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(radius, radius, 0.2, 16), metalMat);
+        cyl.position.set(sx, 0.5 + i * 0.28, sz);
+        cyl.castShadow = !isGhost;
+        turret.add(cyl);
+
+        const glow = new THREE.Mesh(
+          new THREE.CylinderGeometry(radius * 0.88, radius * 0.88, 0.08, 16),
+          platters === 3 ? accentMat : replicaMat,
+        );
+        glow.position.set(sx, 0.64 + i * 0.28, sz);
+        turret.add(glow);
+      }
+    }
+
+    // Horizontal shard router bridge + heavy railgun barrel
+    const router = new THREE.Mesh(new THREE.BoxGeometry(0.92, 0.14, 0.22), metalMat);
+    router.position.set(0, 1.38, 0.05);
+    turret.add(router);
+
+    const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.095, 0.13, 0.96, 12), accentMat);
     rail.rotation.x = Math.PI / 2;
-    rail.position.set(0, 1.42, 0.36);
+    rail.position.set(0, 1.52, 0.38);
     turret.add(rail);
-    muzzleY = 1.42;
+
+    const railRing = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.035, 8, 18), accentMat);
+    railRing.position.set(0, 1.52, 0.62);
+    turret.add(railRing);
+    spinners.push(railRing);
+    muzzleY = 1.52;
   }
 
   root.add(turret);
@@ -481,11 +673,11 @@ export function createTowerModel(type: TowerType, isGhost = false): TowerMeshHan
   if (!isGhost) {
     for (let t = 0; t < 2; t++) {
       const halo = new THREE.Mesh(
-        new THREE.TorusGeometry(0.86 + t * 0.12, 0.032, 8, 24),
+        new THREE.TorusGeometry(0.88 + t * 0.12, 0.034, 8, 24),
         new THREE.MeshBasicMaterial({ color: cfg.color, transparent: true, opacity: 0.85 }),
       );
       halo.rotation.x = Math.PI / 2;
-      halo.position.y = 0.52 + t * 1.35;
+      halo.position.y = 0.5 + t * 1.42;
       halo.visible = false;
       root.add(halo);
       tierRings.push(halo);
@@ -496,9 +688,54 @@ export function createTowerModel(type: TowerType, isGhost = false): TowerMeshHan
     root,
     turret,
     spinners,
+    bobbers,
     muzzleOffset: new THREE.Vector3(0, muzzleY, 0),
     tierRings,
   };
+}
+
+/**
+ * Creates a pulsing holographic 3D blueprint marker on a recommended tile.
+ */
+export function createBlueprintMarker(towerType: TowerType): THREE.Group {
+  const cfg = TOWER_CONFIGS[towerType];
+  const group = new THREE.Group();
+
+  // Glowing frame pad
+  const frame = new THREE.Mesh(
+    new THREE.RingGeometry(0.68, 0.88, 4),
+    new THREE.MeshBasicMaterial({
+      color: cfg.color,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.88,
+    }),
+  );
+  frame.rotation.x = -Math.PI / 2;
+  frame.rotation.z = Math.PI / 4;
+  frame.position.y = 0.19;
+  group.add(frame);
+
+  // Subtle vertical holographic beacon beam
+  const beam = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.28, 0.58, 1.35, 8, 1, true),
+    new THREE.MeshBasicMaterial({
+      color: cfg.color,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.24,
+    }),
+  );
+  beam.position.y = 0.86;
+  group.add(beam);
+
+  // Floating mini ghost silhouette of the recommended tower
+  const mini = createTowerModel(towerType, true);
+  mini.root.scale.setScalar(0.65);
+  mini.root.position.y = 0.18;
+  group.add(mini.root);
+
+  return group;
 }
 
 export function createEnemyModel(type: TrafficType): EnemyMeshHandles {

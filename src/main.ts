@@ -1,16 +1,30 @@
 import './styles.css';
-import { TOWER_CONFIGS, TOWER_ORDER, TRAFFIC_CONFIGS } from './config';
+import { BLUEPRINTS, SYNERGY_CONFIGS, SYNERGY_ORDER, TOWER_CONFIGS, TOWER_ORDER, TRAFFIC_CONFIGS } from './config';
 import { ScaleDefenseGame } from './game';
-import { I18N } from './i18n';
-import type { GamePhase, Lang, SelectedTowerInfo, TelemetrySnapshot, TowerType, TrafficType } from './types';
+import { I18N, detectInitialLang, saveLangPreference } from './i18n';
+import type {
+  GamePhase,
+  Lang,
+  SelectedTowerInfo,
+  SynergyId,
+  TargetStrategy,
+  TelemetrySnapshot,
+  TowerType,
+  TrafficType,
+} from './types';
 
-let currentLang: Lang = 'zh';
+let currentLang: Lang = detectInitialLang();
 let latestTelemetry: TelemetrySnapshot | null = null;
 let latestSelected: SelectedTowerInfo | null = null;
 let toastTimer: number | null = null;
+let hintsOpen = false;
+let lastSynergySignature = '';
+
+const STRATEGY_ORDER: TargetStrategy[] = ['smart', 'first', 'strongest', 'cluster'];
 
 // DOM refs
 const container = document.getElementById('canvas-container')!;
+const githubStarCount = document.getElementById('github-star-count')!;
 const hudHp = document.getElementById('hud-hp')!;
 const hudBudget = document.getElementById('hud-budget')!;
 const hudWave = document.getElementById('hud-wave')!;
@@ -20,12 +34,19 @@ const hudCache = document.getElementById('hud-cache')!;
 const hudErr = document.getElementById('hud-err')!;
 
 const btnNextWave = document.getElementById('btn-next-wave') as HTMLButtonElement;
+const btnHints = document.getElementById('btn-hints') as HTMLButtonElement;
 const btnSpeed = document.getElementById('btn-speed') as HTMLButtonElement;
 const btnPause = document.getElementById('btn-pause') as HTMLButtonElement;
 const btnCamera = document.getElementById('btn-camera') as HTMLButtonElement;
 const btnBloom = document.getElementById('btn-bloom') as HTMLButtonElement;
 const btnSound = document.getElementById('btn-sound') as HTMLButtonElement;
 const btnLang = document.getElementById('btn-lang') as HTMLButtonElement;
+
+const hintsDrawer = document.getElementById('hints-drawer')!;
+const btnCloseHints = document.getElementById('btn-close-hints') as HTMLButtonElement;
+const btnClearBlueprint = document.getElementById('btn-clear-blueprint') as HTMLButtonElement;
+const synergyListEl = document.getElementById('synergy-list')!;
+const blueprintListEl = document.getElementById('blueprint-list')!;
 
 const bossBarWrap = document.getElementById('boss-bar-wrap')!;
 const bossNameEl = document.getElementById('boss-name')!;
@@ -41,6 +62,8 @@ const inspectorPanel = document.getElementById('inspector-panel')!;
 const inspName = document.getElementById('insp-name')!;
 const inspTier = document.getElementById('insp-tier')!;
 const inspDesc = document.getElementById('insp-desc')!;
+const inspSynergies = document.getElementById('insp-synergies')!;
+const inspStrategyPills = document.getElementById('insp-strategy-pills')!;
 const inspDmg = document.getElementById('insp-dmg')!;
 const inspRange = document.getElementById('insp-range')!;
 const inspRate = document.getElementById('insp-rate')!;
@@ -93,10 +116,17 @@ const game = new ScaleDefenseGame(container, {
     const d = dict();
     if (rawCode === 'BUDGET') {
       showToast('error', 'BUDGET', d.notEnoughBudget, '', 2600);
+    } else if (rawCode.startsWith('SYNERGY:')) {
+      const synId = rawCode.split(':')[1] as SynergyId;
+      const synCopy = d.synergies[synId];
+      showToast('wave', 'SYNERGY', d.synergyActivated(synCopy.name, synCopy.effect), synCopy.recipe, 4200);
+      renderTowerDeck();
+      if (hintsOpen) renderHintsDrawer();
     } else if (rawCode.startsWith('PLACED:')) {
       const type = rawCode.split(':')[1] as TowerType;
       showToast('info', 'DEPLOY', d.towerPlaced(d.towers[type].name), d.towers[type].shortDesc, 2500);
       renderTowerDeck();
+      if (hintsOpen) renderHintsDrawer();
     } else if (rawCode.startsWith('CLEARED:')) {
       const [, waveStr, bonusStr] = rawCode.split(':');
       showToast('wave', 'SLA OK', d.waveCleared(Number(waveStr), Number(bonusStr)), '', 4000);
@@ -157,6 +187,73 @@ function renderTelemetry(snap: TelemetrySnapshot): void {
   if (latestSelected) {
     btnUpgrade.disabled = latestSelected.upgradeCost === null || snap.budget < latestSelected.upgradeCost;
   }
+
+  const synSig = SYNERGY_ORDER.map((id) => snap.activeSynergies[id]).join(',');
+  if (hintsOpen && synSig !== lastSynergySignature) {
+    lastSynergySignature = synSig;
+    renderHintsDrawer();
+  }
+}
+
+function renderHintsDrawer(): void {
+  const d = dict();
+  const counts = latestTelemetry?.activeSynergies;
+
+  synergyListEl.innerHTML = '';
+  for (const synId of SYNERGY_ORDER) {
+    const def = SYNERGY_CONFIGS[synId];
+    const copy = d.synergies[synId];
+    const activeLinks = counts ? counts[synId] : 0;
+    const isActive = activeLinks > 0;
+
+    const row = document.createElement('div');
+    row.className = `synergy-row ${isActive ? 'active' : ''}`;
+    row.style.setProperty('--syn-color', def.colorHex);
+    row.innerHTML = `
+      <div class="synergy-row-top">
+        <div>
+          <span class="synergy-name">${copy.name}</span>
+          <span class="synergy-recipe"> · ${copy.recipe}</span>
+        </div>
+        <span class="synergy-status">${isActive ? `${d.activeBadge} ×${activeLinks}` : d.inactiveBadge}</span>
+      </div>
+      <div class="synergy-effect">${copy.effect}</div>
+    `;
+    synergyListEl.appendChild(row);
+  }
+
+  const activeBp = game.getHighlightedBlueprint();
+  blueprintListEl.innerHTML = '';
+  for (const bp of BLUEPRINTS) {
+    const copy = d.blueprints[bp.id];
+    const isHighlighted = activeBp === bp.id;
+    const card = document.createElement('div');
+    card.className = `blueprint-card ${isHighlighted ? 'highlighted' : ''}`;
+
+    const slotHtml = bp.slots
+      .map((s) => {
+        const cfg = TOWER_CONFIGS[s.tower];
+        return `<span class="slot-chip" style="--slot-color:${cfg.accentHex}">${d.towers[s.tower].name} (${s.x},${s.z})</span>`;
+      })
+      .join('');
+
+    card.innerHTML = `
+      <div class="blueprint-top">
+        <span class="blueprint-name">${copy.name}</span>
+        <span class="blueprint-stage">${copy.stage}</span>
+      </div>
+      <div class="blueprint-desc">${copy.desc}</div>
+      <div class="blueprint-slots">${slotHtml}</div>
+      <button class="blueprint-btn">${isHighlighted ? d.hideOnMap : d.showOnMap}</button>
+    `;
+
+    card.querySelector('.blueprint-btn')!.addEventListener('click', () => {
+      game.setHighlightedBlueprint(isHighlighted ? null : bp.id);
+      renderHintsDrawer();
+    });
+
+    blueprintListEl.appendChild(card);
+  }
 }
 
 function renderTowerDeck(): void {
@@ -209,9 +306,46 @@ function renderInspector(info: SelectedTowerInfo | null): void {
   inspTier.textContent = `Lv.${info.level} / ${info.maxLevel} · ${copy.role}`;
   inspTier.style.color = cfg.accentHex;
   inspDesc.textContent = copy.shortDesc;
-  inspDmg.textContent = `${info.damage}`;
-  inspRange.textContent = `${info.range.toFixed(1)}m`;
-  inspRate.textContent = `${info.fireRate.toFixed(1)}/s`;
+
+  // Render active synergies on this tower
+  inspSynergies.innerHTML = '';
+  if (info.synergies.length === 0) {
+    const empty = document.createElement('span');
+    empty.className = 'syn-empty';
+    empty.textContent = d.noSynergyYet;
+    inspSynergies.appendChild(empty);
+  } else {
+    for (const synId of info.synergies) {
+      const chip = document.createElement('span');
+      chip.className = 'syn-chip';
+      chip.style.setProperty('--syn-color', SYNERGY_CONFIGS[synId].colorHex);
+      chip.textContent = `⚡ ${d.synergies[synId].name}`;
+      chip.title = d.synergies[synId].effect;
+      inspSynergies.appendChild(chip);
+    }
+  }
+
+  // Render targeting strategy selector pills
+  inspStrategyPills.innerHTML = '';
+  for (const strat of STRATEGY_ORDER) {
+    const pill = document.createElement('button');
+    pill.className = `strategy-pill ${info.strategy === strat ? 'active' : ''}`;
+    pill.textContent = d.strategies[strat];
+    pill.addEventListener('click', () => {
+      game.setSelectedTowerStrategy(strat);
+    });
+    inspStrategyPills.appendChild(pill);
+  }
+
+  const dmgDiff = info.effectiveDamage - info.baseDamage;
+  inspDmg.innerHTML = dmgDiff > 0 ? `${info.effectiveDamage}<span class="stat-boost">+${dmgDiff}</span>` : `${info.effectiveDamage}`;
+
+  const rangeDiff = Number((info.effectiveRange - info.baseRange).toFixed(1));
+  inspRange.innerHTML = rangeDiff > 0 ? `${info.effectiveRange.toFixed(1)}m<span class="stat-boost">+${rangeDiff}</span>` : `${info.effectiveRange.toFixed(1)}m`;
+
+  const rateDiff = Number((info.effectiveFireRate - info.baseFireRate).toFixed(1));
+  inspRate.innerHTML = rateDiff > 0 ? `${info.effectiveFireRate.toFixed(1)}/s<span class="stat-boost">+${rateDiff}</span>` : `${info.effectiveFireRate.toFixed(1)}/s`;
+
   inspKills.textContent = `${info.kills}`;
 
   const upgradeLabel = btnUpgrade.querySelector('span[data-i18n="upgrade"]')!;
@@ -309,6 +443,7 @@ function renderModal(phase: GamePhase): void {
 
 function applyTranslations(): void {
   const d = dict();
+  document.documentElement.lang = currentLang === 'zh' ? 'zh-CN' : 'en';
   document.querySelectorAll<HTMLElement>('[data-i18n]').forEach((el) => {
     const key = el.dataset.i18n as keyof typeof d;
     const val = d[key];
@@ -318,10 +453,26 @@ function applyTranslations(): void {
   });
   btnLang.textContent = currentLang === 'zh' ? 'EN' : '中文';
   renderTowerDeck();
+  if (hintsOpen) renderHintsDrawer();
   if (latestTelemetry) renderTelemetry(latestTelemetry);
   if (latestSelected) renderInspector(latestSelected);
   if (latestTelemetry && latestTelemetry.phase !== 'playing') {
     renderModal(latestTelemetry.phase);
+  }
+}
+
+async function fetchGithubStarCount(): Promise<void> {
+  try {
+    const res = await fetch('https://api.github.com/repos/liukun2634/scale-defense-3d', {
+      headers: { Accept: 'application/vnd.github+json' },
+    });
+    if (!res.ok) return;
+    const data = (await res.json()) as { stargazers_count?: number };
+    if (typeof data.stargazers_count === 'number') {
+      githubStarCount.textContent = data.stargazers_count.toLocaleString();
+    }
+  } catch {
+    // keep default star icon gracefully when offline/rate-limited
   }
 }
 
@@ -337,6 +488,21 @@ function launchWaveWithAlert(): void {
 
 // Button bindings
 btnNextWave.addEventListener('click', launchWaveWithAlert);
+btnHints.addEventListener('click', () => {
+  hintsOpen = !hintsOpen;
+  hintsDrawer.classList.toggle('hidden', !hintsOpen);
+  btnHints.classList.toggle('active', hintsOpen);
+  if (hintsOpen) renderHintsDrawer();
+});
+btnCloseHints.addEventListener('click', () => {
+  hintsOpen = false;
+  hintsDrawer.classList.add('hidden');
+  btnHints.classList.remove('active');
+});
+btnClearBlueprint.addEventListener('click', () => {
+  game.setHighlightedBlueprint(null);
+  renderHintsDrawer();
+});
 btnSpeed.addEventListener('click', () => {
   game.toggleSpeed();
 });
@@ -357,6 +523,7 @@ btnSound.addEventListener('click', () => {
 });
 btnLang.addEventListener('click', () => {
   currentLang = currentLang === 'zh' ? 'en' : 'zh';
+  saveLangPreference(currentLang);
   applyTranslations();
 });
 
@@ -405,3 +572,4 @@ window.addEventListener('keydown', (e) => {
 btnBloom.classList.add('active');
 applyTranslations();
 renderModal('title');
+void fetchGithubStarCount();
