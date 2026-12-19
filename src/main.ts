@@ -315,8 +315,14 @@ function renderHintsDrawer(): void {
     `;
 
     card.querySelector('.blueprint-btn')!.addEventListener('click', () => {
-      game.setHighlightedBlueprint(isHighlighted ? null : bp.id);
+      const next = isHighlighted ? null : bp.id;
+      game.setHighlightedBlueprint(next);
       renderHintsDrawer();
+      if (next) {
+        hintsOpen = false;
+        hintsDrawer.classList.add('hidden');
+        btnHints.classList.remove('active');
+      }
     });
 
     blueprintListEl.appendChild(card);

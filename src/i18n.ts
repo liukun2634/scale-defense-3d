@@ -174,7 +174,7 @@ export const I18N: Record<Lang, I18nDict> = {
     upgrade: '扩容升级',
     maxLevel: '已达顶配',
     sell: '下线回收',
-    controlsHint: '左键部署/选中 · 右键旋转 · 滚轮缩放 · 1-6 选组件 · Space 下一波 · 点击「💡 架构参考」查看组合加成',
+    controlsHint: '点选组件后左键部署（放完自动结束 · 按住 Shift 连续部署 · 右键取消）· 1-6 选组件 · Space 下一波',
     titleHeadline: 'ScaleDefense 3D',
     titleBody:
       '真实互联网高并发攻防演练！部署 CDN、WAF 防火墙、Redis 集群、令牌桶限流、Kafka 分区队列与数据库分片，相邻部署经典架构组合即可激活强力 3D 协同加成，扛住 DDoS、秒杀洪峰与双11海啸！',
@@ -342,7 +342,7 @@ export const I18N: Record<Lang, I18nDict> = {
     upgrade: 'Scale Up',
     maxLevel: 'Max Tier',
     sell: 'Decommission',
-    controlsHint: 'Click Build/Inspect · Right-drag Orbit · Scroll Zoom · 1-6 Select · Space Wave · Click "💡 Hints" for Synergy Blueprints',
+    controlsHint: 'Click to place once (hold Shift for multi-place · Right-click cancel) · 1-6 Select · Space Wave',
     titleHeadline: 'ScaleDefense 3D',
     titleBody:
       'Defend your Primary Database from real-world traffic storms! Deploy CDN, WAF Firewall, Redis Clusters, Token-Bucket Limiters, Kafka Partitions & DB Shards — and link neighboring components to unlock Architecture Synergies!',

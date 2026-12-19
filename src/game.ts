@@ -419,9 +419,21 @@ export class ScaleDefenseGame {
   };
 
   private onPointerUp = (e: PointerEvent): void => {
-    if (e.button !== 0 || this.phase !== 'playing') return;
+    if (this.phase !== 'playing') return;
     const dist = Math.hypot(e.clientX - this.pointerDownPos.x, e.clientY - this.pointerDownPos.y);
-    if (dist > 6) return; // was a pan drag, not a click
+
+    // Quick right-click (without orbit drag) cancels build mode or selection
+    if (e.button === 2 && dist <= 6) {
+      if (this.buildModeType) {
+        this.setBuildMode(null);
+        this.emitTelemetry(true);
+      } else if (this.selectedTowerId) {
+        this.selectTower(null);
+      }
+      return;
+    }
+
+    if (e.button !== 0 || dist > 6) return; // was a pan drag, not a click
 
     this.updatePointer(e);
     this.raycaster.setFromCamera(this.pointer, this.camera);
@@ -440,7 +452,7 @@ export class ScaleDefenseGame {
       }
 
       if (this.buildModeType) {
-        this.tryBuildTower(this.buildModeType, gridX, gridZ);
+        this.tryBuildTower(this.buildModeType, gridX, gridZ, e.shiftKey);
         return;
       }
     }
@@ -736,7 +748,7 @@ export class ScaleDefenseGame {
     return 'smart';
   }
 
-  private tryBuildTower(type: TowerType, gx: number, gz: number): void {
+  private tryBuildTower(type: TowerType, gx: number, gz: number, keepBuildMode = false): void {
     const key = gridKey(gx, gz);
     if (PATH_TILE_SET.has(key) || this.towerByTile.has(key)) return;
 
@@ -794,7 +806,8 @@ export class ScaleDefenseGame {
       this.callbacks.onAlert('info', `PLACED:${type}`, '');
     }
 
-    if (this.budget < cfg.cost) {
+    // Exit build mode immediately after placing one tower (hold Shift to keep placing)
+    if (!keepBuildMode || this.budget < cfg.cost) {
       this.setBuildMode(null);
     }
     this.emitTelemetry(true);
