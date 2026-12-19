@@ -130,6 +130,7 @@ export interface TelemetrySnapshot {
   waveActive: boolean;
   paused: boolean;
   speed: number;
+  fps: number;
   phase: GamePhase;
   circuitBreakerCooldown: number;
   circuitBreakerActive: number;

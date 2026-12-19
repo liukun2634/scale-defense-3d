@@ -34,6 +34,7 @@ const hudQps = document.getElementById('hud-qps')!;
 const hudP99 = document.getElementById('hud-p99')!;
 const hudCache = document.getElementById('hud-cache')!;
 const hudErr = document.getElementById('hud-err')!;
+const hudFps = document.getElementById('hud-fps')!;
 
 const btnNextWave = document.getElementById('btn-next-wave') as HTMLButtonElement;
 const btnBreaker = document.getElementById('btn-breaker') as HTMLButtonElement;
@@ -175,6 +176,8 @@ function renderTelemetry(snap: TelemetrySnapshot): void {
   hudCache.textContent = `${snap.cacheHitRate}%`;
   hudErr.textContent = `${snap.errorRate.toFixed(1)}%`;
   hudErr.className = `metric-value ${snap.errorRate === 0 ? 'emerald' : snap.errorRate < 5 ? 'amber' : 'crimson'}`;
+  hudFps.textContent = `${snap.fps}`;
+  hudFps.className = `metric-value ${snap.fps >= 45 ? 'emerald' : snap.fps >= 25 ? 'amber' : 'crimson'}`;
 
   btnNextWave.disabled = snap.waveActive || snap.phase !== 'playing';
   btnNextWave.textContent = snap.waveActive ? d.waveRunning : d.startWave;
@@ -646,8 +649,9 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-// Initial render
-btnBloom.classList.add('active');
+// Initial render (Bloom defaults off for smooth 60 FPS on integrated GPUs; click ✨ to toggle)
+btnBloom.classList.remove('active');
+btnBloom.style.opacity = '0.6';
 applyTranslations();
 renderModal('title');
 void fetchGithubStarCount();

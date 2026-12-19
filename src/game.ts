@@ -6,6 +6,8 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { sound } from './audio';
 import {
   BLUEPRINTS,
+  GRID_COLS,
+  GRID_ROWS,
   INITIAL_BUDGET,
   MAX_DB_HP,
   PATH_TILES,
@@ -206,19 +208,33 @@ export class ScaleDefenseGame {
 
   private paused = false;
   private speed = 1;
-  private bloomEnabled = true;
+  private bloomEnabled = false;
 
   // Circuit Breaker active skill (35s cooldown, 4.5s duration)
   private circuitBreakerCooldown = 0;
   private circuitBreakerActive = 0;
 
-  // Telemetry metrics
+  // Telemetry & FPS metrics
   private totalHandled = 0;
   private totalLeaked = 0;
   private cacheHits = 0;
   private recentKillsWindow: number[] = [];
   private nextEnemyId = 1;
   private nextTowerId = 1;
+  private fpsFrameCount = 0;
+  private fpsAccum = 0;
+  private currentFps = 60;
+
+  // Zero-allocation picking & shared effect geometries
+  private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -0.14);
+  private tmpHit = new THREE.Vector3();
+  private tmpFlowPt = new THREE.Vector3();
+  private tmpFlowDummy = new THREE.Object3D();
+  private lastHoverKey: string | null = null;
+  private sharedBeamGeo: THREE.CylinderGeometry;
+  private sharedOrbGeo: THREE.SphereGeometry;
+  private sharedRingGeo: THREE.RingGeometry;
+  private sharedParticleGeo: THREE.BoxGeometry;
 
   // Camera shake & loop
   private shakeIntensity = 0;
@@ -234,6 +250,14 @@ export class ScaleDefenseGame {
     this.container = container;
     this.callbacks = callbacks;
 
+    // Shared unit geometries for zero-allocation combat effects
+    this.sharedBeamGeo = new THREE.CylinderGeometry(1, 1, 1, 6);
+    this.sharedBeamGeo.translate(0, 0.5, 0);
+    this.sharedBeamGeo.rotateX(Math.PI / 2);
+    this.sharedOrbGeo = new THREE.SphereGeometry(0.24, 8, 8);
+    this.sharedRingGeo = new THREE.RingGeometry(0.78, 1.0, 24);
+    this.sharedParticleGeo = new THREE.BoxGeometry(0.16, 0.16, 0.16);
+
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x050914);
     this.scene.fog = new THREE.FogExp2(0x050914, 0.014);
@@ -246,17 +270,21 @@ export class ScaleDefenseGame {
 
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
     this.renderer.setSize(w, h);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    this.renderer.shadowMap.enabled = false;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 1.18;
     container.appendChild(this.renderer.domElement);
 
-    // Post-processing bloom
+    // Optional half-resolution Bloom post-processing (toggleable via ✨ button)
     this.composer = new EffectComposer(this.renderer);
     this.composer.addPass(new RenderPass(this.scene, this.camera));
-    this.bloomPass = new UnrealBloomPass(new THREE.Vector2(w, h), 0.42, 0.5, 0.62);
+    this.bloomPass = new UnrealBloomPass(
+      new THREE.Vector2(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2))),
+      0.38,
+      0.45,
+      0.62,
+    );
     this.composer.addPass(this.bloomPass);
 
     // Controls
@@ -325,20 +353,14 @@ export class ScaleDefenseGame {
   }
 
   private setupLighting(): void {
-    const hemi = new THREE.HemisphereLight(0x93c5fd, 0x0f1a33, 1.2);
+    const hemi = new THREE.HemisphereLight(0x93c5fd, 0x0f1a33, 1.25);
     this.scene.add(hemi);
 
-    const dir = new THREE.DirectionalLight(0xe0f2fe, 1.65);
+    const dir = new THREE.DirectionalLight(0xe0f2fe, 1.7);
     dir.position.set(14, 28, 16);
-    dir.castShadow = true;
-    dir.shadow.mapSize.set(2048, 2048);
-    dir.shadow.camera.left = -22;
-    dir.shadow.camera.right = 22;
-    dir.shadow.camera.top = 18;
-    dir.shadow.camera.bottom = -18;
     this.scene.add(dir);
 
-    const rimLight = new THREE.DirectionalLight(0x6366f1, 0.6);
+    const rimLight = new THREE.DirectionalLight(0x6366f1, 0.65);
     rimLight.position.set(-18, 12, -16);
     this.scene.add(rimLight);
   }
@@ -359,6 +381,7 @@ export class ScaleDefenseGame {
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(w, h);
     this.composer.setSize(w, h);
+    this.bloomPass.resolution.set(Math.max(1, Math.floor(w / 2)), Math.max(1, Math.floor(h / 2)));
   };
 
   private updatePointer(e: PointerEvent): void {
@@ -367,15 +390,31 @@ export class ScaleDefenseGame {
     this.pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
   }
 
+  /**
+   * O(1) mathematical ground-plane picking — zero mesh raycast overhead!
+   */
+  private pickBuildableTile(): { gridX: number; gridZ: number } | null {
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    if (!this.raycaster.ray.intersectPlane(this.groundPlane, this.tmpHit)) return null;
+
+    const gx = Math.round(this.tmpHit.x / TILE_SIZE + (GRID_COLS - 1) / 2);
+    const gz = Math.round(this.tmpHit.z / TILE_SIZE + (GRID_ROWS - 1) / 2);
+    if (gx < 0 || gx >= GRID_COLS || gz < 0 || gz >= GRID_ROWS) return null;
+    if (PATH_TILE_SET.has(gridKey(gx, gz))) return null;
+    return { gridX: gx, gridZ: gz };
+  }
+
   private onPointerMove = (e: PointerEvent): void => {
     this.updatePointer(e);
     if (this.phase !== 'playing') return;
 
-    this.raycaster.setFromCamera(this.pointer, this.camera);
-    const hits = this.raycaster.intersectObjects(this.env.buildableMeshes, false);
+    const hit = this.pickBuildableTile();
+    const nextKey = hit ? `${hit.gridX},${hit.gridZ}:${this.buildModeType ?? ''}` : null;
+    if (nextKey === this.lastHoverKey) return;
+    this.lastHoverKey = nextKey;
 
-    if (hits.length > 0) {
-      const { gridX, gridZ } = hits[0].object.userData as { gridX: number; gridZ: number };
+    if (hit) {
+      const { gridX, gridZ } = hit;
       const wp = gridToWorld(gridX, gridZ);
 
       if (this.buildModeType) {
@@ -436,12 +475,9 @@ export class ScaleDefenseGame {
     if (e.button !== 0 || dist > 6) return; // was a pan drag, not a click
 
     this.updatePointer(e);
-    this.raycaster.setFromCamera(this.pointer, this.camera);
-
-    // Check buildable tile click
-    const hits = this.raycaster.intersectObjects(this.env.buildableMeshes, false);
-    if (hits.length > 0) {
-      const { gridX, gridZ } = hits[0].object.userData as { gridX: number; gridZ: number };
+    const hit = this.pickBuildableTile();
+    if (hit) {
+      const { gridX, gridZ } = hit;
       const key = gridKey(gridX, gridZ);
       const existing = this.towerByTile.get(key);
 
@@ -558,6 +594,7 @@ export class ScaleDefenseGame {
     }
 
     this.buildModeType = type;
+    this.lastHoverKey = null;
     this.clearGroup(this.previewLinksGroup);
 
     if (type) {
@@ -840,17 +877,14 @@ export class ScaleDefenseGame {
   }
 
   private createLinkTube(start: THREE.Vector3, end: THREE.Vector3, color: number, radius: number, opacity: number): THREE.Mesh {
-    const dir = new THREE.Vector3().subVectors(end, start);
-    const len = dir.length();
-    const geo = new THREE.CylinderGeometry(radius, radius, len, 6);
-    geo.translate(0, len / 2, 0);
-    geo.rotateX(Math.PI / 2);
+    const len = start.distanceTo(end);
     const mesh = new THREE.Mesh(
-      geo,
+      this.sharedBeamGeo,
       new THREE.MeshBasicMaterial({ color, transparent: true, opacity }),
     );
     mesh.position.copy(start);
     mesh.lookAt(end);
+    mesh.scale.set(radius, radius, len);
     return mesh;
   }
 
@@ -1420,16 +1454,12 @@ export class ScaleDefenseGame {
   }
 
   private spawnBeam(start: THREE.Vector3, end: THREE.Vector3, color: number, radius: number, duration: number): void {
-    const dir = new THREE.Vector3().subVectors(end, start);
-    const len = dir.length();
-    const geo = new THREE.CylinderGeometry(radius, radius, len, 6);
-    geo.translate(0, len / 2, 0);
-    geo.rotateX(Math.PI / 2);
-
+    const len = start.distanceTo(end);
     const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95 });
-    const mesh = new THREE.Mesh(geo, mat);
+    const mesh = new THREE.Mesh(this.sharedBeamGeo, mat);
     mesh.position.copy(start);
     mesh.lookAt(end);
+    mesh.scale.set(radius, radius, len);
     this.scene.add(mesh);
 
     this.beams.push({ line: mesh, life: duration, maxLife: duration });
@@ -1442,10 +1472,7 @@ export class ScaleDefenseGame {
     duration: number,
     onArrive: () => void,
   ): void {
-    const mesh = new THREE.Mesh(
-      new THREE.SphereGeometry(0.24, 10, 10),
-      new THREE.MeshBasicMaterial({ color }),
-    );
+    const mesh = new THREE.Mesh(this.sharedOrbGeo, new THREE.MeshBasicMaterial({ color }));
     mesh.position.copy(start);
     this.scene.add(mesh);
     this.projectiles.push({ mesh, start, target, progress: 0, duration, color, onArrive });
@@ -1453,7 +1480,7 @@ export class ScaleDefenseGame {
 
   private spawnShockwave(center: THREE.Vector3, maxScale: number, color: number): void {
     const mesh = new THREE.Mesh(
-      new THREE.RingGeometry(0.78, 1.0, 32),
+      this.sharedRingGeo,
       new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide, transparent: true, opacity: 0.85 }),
     );
     mesh.rotation.x = -Math.PI / 2;
@@ -1464,10 +1491,11 @@ export class ScaleDefenseGame {
   }
 
   private spawnBurst(origin: THREE.Vector3, color: number, count: number): void {
-    const geo = new THREE.BoxGeometry(0.16, 0.16, 0.16);
-    for (let i = 0; i < count; i++) {
+    const maxParticles = 60;
+    const budget = Math.min(count, Math.max(0, maxParticles - this.particles.length));
+    for (let i = 0; i < budget; i++) {
       const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 1 });
-      const mesh = new THREE.Mesh(geo, mat);
+      const mesh = new THREE.Mesh(this.sharedParticleGeo, mat);
       mesh.position.copy(origin);
       this.scene.add(mesh);
       const velocity = new THREE.Vector3(
@@ -1475,7 +1503,7 @@ export class ScaleDefenseGame {
         1.8 + Math.random() * 4.2,
         (Math.random() - 0.5) * 6.5,
       );
-      this.particles.push({ mesh, velocity, life: 0.45, maxLife: 0.45 });
+      this.particles.push({ mesh, velocity, life: 0.42, maxLife: 0.42 });
     }
   }
 
@@ -1485,7 +1513,7 @@ export class ScaleDefenseGame {
       b.life -= dt;
       if (b.life <= 0) {
         this.scene.remove(b.line);
-        b.line.geometry.dispose();
+        (b.line.material as THREE.Material).dispose();
         this.beams.splice(i, 1);
       } else {
         (b.line.material as THREE.MeshBasicMaterial).opacity = b.life / b.maxLife;
@@ -1497,7 +1525,7 @@ export class ScaleDefenseGame {
       p.progress += dt / p.duration;
       if (p.progress >= 1) {
         this.scene.remove(p.mesh);
-        p.mesh.geometry.dispose();
+        (p.mesh.material as THREE.Material).dispose();
         p.onArrive();
         this.projectiles.splice(i, 1);
       } else {
@@ -1511,7 +1539,7 @@ export class ScaleDefenseGame {
       sw.life -= dt;
       if (sw.life <= 0) {
         this.scene.remove(sw.mesh);
-        sw.mesh.geometry.dispose();
+        (sw.mesh.material as THREE.Material).dispose();
         this.shockwaves.splice(i, 1);
       } else {
         const t = 1 - sw.life / sw.maxLife;
@@ -1525,6 +1553,7 @@ export class ScaleDefenseGame {
       pt.life -= dt;
       if (pt.life <= 0) {
         this.scene.remove(pt.mesh);
+        (pt.mesh.material as THREE.Material).dispose();
         this.particles.splice(i, 1);
       } else {
         pt.velocity.y -= 11 * dt;
@@ -1550,17 +1579,21 @@ export class ScaleDefenseGame {
     this.env.dbRings[2].rotation.y += dt * 1.8;
     this.env.dbRings[2].position.y = 2.65 + Math.sin(this.elapsed * 3) * 0.12;
 
-    // Animate glowing data pulses along fiber bus
-    for (const d of this.env.flowDots) {
-      d.progress = (d.progress + dt * 0.095) % 1;
-      const pt = this.fiberCurve.getPoint(d.progress);
-      d.mesh.position.set(pt.x, 0.13, pt.z);
+    // Animate glowing data pulses in 1 batched InstancedMesh (zero Vector3 allocations)
+    const progresses = this.env.flowDotProgress;
+    for (let i = 0; i < progresses.length; i++) {
+      progresses[i] = (progresses[i] + dt * 0.095) % 1;
+      this.fiberCurve.getPoint(progresses[i], this.tmpFlowPt);
+      this.tmpFlowDummy.position.set(this.tmpFlowPt.x, 0.13, this.tmpFlowPt.z);
+      this.tmpFlowDummy.updateMatrix();
+      this.env.flowDotsMesh.setMatrixAt(i, this.tmpFlowDummy.matrix);
     }
+    this.env.flowDotsMesh.instanceMatrix.needsUpdate = true;
 
     // Gentle drift of ambient particles
     this.env.ambientParticles.rotation.y += dt * 0.03;
 
-    // Subtle LED pulse on background server racks
+    // Subtle LED pulse on 3 shared background rack materials
     this.env.rackLeds.forEach((mat, i) => {
       mat.emissiveIntensity = 0.8 + Math.sin(this.elapsed * 3.5 + i * 1.3) * 0.55;
     });
@@ -1644,6 +1677,7 @@ export class ScaleDefenseGame {
       waveActive: this.waveActive,
       paused: this.paused,
       speed: this.speed,
+      fps: this.currentFps,
       phase: this.phase,
       circuitBreakerCooldown: Math.ceil(this.circuitBreakerCooldown),
       circuitBreakerActive: Number(this.circuitBreakerActive.toFixed(1)),
@@ -1664,6 +1698,14 @@ export class ScaleDefenseGame {
   private loop = (): void => {
     this.rafId = requestAnimationFrame(this.loop);
     const rawDt = Math.min(0.05, this.clock.getDelta());
+
+    this.fpsFrameCount += 1;
+    this.fpsAccum += rawDt;
+    if (this.fpsAccum >= 0.5) {
+      this.currentFps = Math.round(this.fpsFrameCount / this.fpsAccum);
+      this.fpsFrameCount = 0;
+      this.fpsAccum = 0;
+    }
 
     // Gentle orbit on title screen for cinematic backdrop
     if (this.phase === 'title') {

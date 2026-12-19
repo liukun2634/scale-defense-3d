@@ -14,12 +14,12 @@ import type { TowerType, TrafficType } from './types';
 
 export interface EnvironmentHandles {
   group: THREE.Group;
-  buildableMeshes: THREE.Mesh[];
   ingressRings: THREE.Object3D[];
   dbRings: THREE.Object3D[];
   dbCoreMat: THREE.MeshStandardMaterial;
   dbLight: THREE.PointLight;
-  flowDots: { mesh: THREE.Mesh; progress: number }[];
+  flowDotsMesh: THREE.InstancedMesh;
+  flowDotProgress: number[];
   ambientParticles: THREE.Points;
   rackLeds: THREE.MeshStandardMaterial[];
 }
@@ -45,13 +45,13 @@ export interface EnemyMeshHandles {
 
 export function buildDatacenterEnvironment(worldPathPoints: THREE.Vector3[]): EnvironmentHandles {
   const group = new THREE.Group();
-  const buildableMeshes: THREE.Mesh[] = [];
   const rackLeds: THREE.MeshStandardMaterial[] = [];
 
   const boardW = GRID_COLS * TILE_SIZE;
   const boardH = GRID_ROWS * TILE_SIZE;
+  const dummy = new THREE.Object3D();
 
-  // Deep reflective datacenter under-floor
+  // Deep datacenter under-floor
   const underFloor = new THREE.Mesh(
     new THREE.PlaneGeometry(140, 140),
     new THREE.MeshStandardMaterial({
@@ -62,7 +62,6 @@ export function buildDatacenterEnvironment(worldPathPoints: THREE.Vector3[]): En
   );
   underFloor.rotation.x = -Math.PI / 2;
   underFloor.position.y = -0.55;
-  underFloor.receiveShadow = true;
   group.add(underFloor);
 
   // Main chassis platform
@@ -75,7 +74,6 @@ export function buildDatacenterEnvironment(worldPathPoints: THREE.Vector3[]): En
     }),
   );
   chassis.position.y = -0.28;
-  chassis.receiveShadow = true;
   group.add(chassis);
 
   // Neon perimeter trim around platform
@@ -88,68 +86,90 @@ export function buildDatacenterEnvironment(worldPathPoints: THREE.Vector3[]): En
   group.add(rimLine);
 
   // Subtle circuit grid lines on the outer floor
-  const outerGrid = new THREE.GridHelper(100, 50, 0x0c2747, 0x08172b);
+  const outerGrid = new THREE.GridHelper(100, 40, 0x0c2747, 0x08172b);
   outerGrid.position.y = -0.53;
   group.add(outerGrid);
 
-  // Build individual tiles (buildable server pads vs fiber-optic path)
-  const padGeo = new THREE.BoxGeometry(TILE_SIZE - 0.16, 0.14, TILE_SIZE - 0.16);
-  const pathTileGeo = new THREE.BoxGeometry(TILE_SIZE - 0.04, 0.08, TILE_SIZE - 0.04);
-
-  const pathTileMat = new THREE.MeshStandardMaterial({
-    color: 0x0c1e3a,
-    emissive: 0x07264a,
-    emissiveIntensity: 0.65,
-    roughness: 0.35,
-    metalness: 0.6,
-  });
+  // Batch all 192 tiles into just 2 InstancedMeshes (1 draw call for pads + 1 for path)
+  const padCoords: { x: number; z: number; checker: boolean }[] = [];
+  const pathCoords: { x: number; z: number }[] = [];
 
   for (let gx = 0; gx < GRID_COLS; gx++) {
     for (let gz = 0; gz < GRID_ROWS; gz++) {
       const pos = gridToWorld(gx, gz);
-      const isPath = PATH_TILE_SET.has(gridKey(gx, gz));
-
-      if (isPath) {
-        const tile = new THREE.Mesh(pathTileGeo, pathTileMat);
-        tile.position.set(pos.x, 0.02, pos.z);
-        tile.receiveShadow = true;
-        group.add(tile);
+      if (PATH_TILE_SET.has(gridKey(gx, gz))) {
+        pathCoords.push(pos);
       } else {
-        const padMat = new THREE.MeshStandardMaterial({
-          color: (gx + gz) % 2 === 0 ? 0x162540 : 0x1b2d4d,
-          roughness: 0.5,
-          metalness: 0.42,
-        });
-        const pad = new THREE.Mesh(padGeo, padMat);
-        pad.position.set(pos.x, 0.07, pos.z);
-        pad.receiveShadow = true;
-        pad.userData = { gridX: gx, gridZ: gz, buildable: true };
-        group.add(pad);
-        buildableMeshes.push(pad);
+        padCoords.push({ x: pos.x, z: pos.z, checker: (gx + gz) % 2 === 0 });
       }
     }
   }
 
+  const pathInstanced = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(TILE_SIZE - 0.04, 0.08, TILE_SIZE - 0.04),
+    new THREE.MeshStandardMaterial({
+      color: 0x0c1e3a,
+      emissive: 0x07264a,
+      emissiveIntensity: 0.72,
+      roughness: 0.35,
+      metalness: 0.6,
+    }),
+    pathCoords.length,
+  );
+  pathCoords.forEach((pos, idx) => {
+    dummy.position.set(pos.x, 0.02, pos.z);
+    dummy.scale.set(1, 1, 1);
+    dummy.rotation.set(0, 0, 0);
+    dummy.updateMatrix();
+    pathInstanced.setMatrixAt(idx, dummy.matrix);
+  });
+  pathInstanced.instanceMatrix.needsUpdate = true;
+  group.add(pathInstanced);
+
+  const padInstanced = new THREE.InstancedMesh(
+    new THREE.BoxGeometry(TILE_SIZE - 0.16, 0.14, TILE_SIZE - 0.16),
+    new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.5,
+      metalness: 0.42,
+    }),
+    padCoords.length,
+  );
+  const padColorA = new THREE.Color(0x162540);
+  const padColorB = new THREE.Color(0x1c3052);
+  padCoords.forEach((pos, idx) => {
+    dummy.position.set(pos.x, 0.07, pos.z);
+    dummy.scale.set(1, 1, 1);
+    dummy.rotation.set(0, 0, 0);
+    dummy.updateMatrix();
+    padInstanced.setMatrixAt(idx, dummy.matrix);
+    padInstanced.setColorAt(idx, pos.checker ? padColorA : padColorB);
+  });
+  padInstanced.instanceMatrix.needsUpdate = true;
+  if (padInstanced.instanceColor) padInstanced.instanceColor.needsUpdate = true;
+  group.add(padInstanced);
+
   // Glowing center fiber-optic conduit along the path
   const fiberCurve = new THREE.CatmullRomCurve3(worldPathPoints, false, 'catmullrom', 0.05);
   const fiberTube = new THREE.Mesh(
-    new THREE.TubeGeometry(fiberCurve, 120, 0.07, 6, false),
-    new THREE.MeshBasicMaterial({ color: 0x00e5ff, transparent: true, opacity: 0.6 }),
+    new THREE.TubeGeometry(fiberCurve, 72, 0.075, 5, false),
+    new THREE.MeshBasicMaterial({ color: 0x00e5ff, transparent: true, opacity: 0.72 }),
   );
   fiberTube.position.y = 0.09;
   group.add(fiberTube);
 
-  // Animated data-flow pulses traveling along the fiber conduit
-  const flowDots: { mesh: THREE.Mesh; progress: number }[] = [];
-  const dotGeo = new THREE.SphereGeometry(0.11, 8, 8);
-  const dotMat = new THREE.MeshBasicMaterial({ color: 0x7dd3fc });
-  const totalDots = 22;
+  // Animated data-flow pulses batched into 1 InstancedMesh
+  const totalDots = 18;
+  const flowDotsMesh = new THREE.InstancedMesh(
+    new THREE.SphereGeometry(0.11, 6, 6),
+    new THREE.MeshBasicMaterial({ color: 0x7dd3fc }),
+    totalDots,
+  );
+  const flowDotProgress: number[] = [];
   for (let i = 0; i < totalDots; i++) {
-    const dot = new THREE.Mesh(dotGeo, dotMat);
-    dot.position.y = 0.12;
-    group.add(dot);
-    flowDots.push({ mesh: dot, progress: i / totalDots });
+    flowDotProgress.push(i / totalDots);
   }
+  group.add(flowDotsMesh);
 
   // Ingress Gateway (Spawn Portal at PATH_TILES[0])
   const startCoord = PATH_TILES[0];
@@ -247,7 +267,7 @@ export function buildDatacenterEnvironment(worldPathPoints: THREE.Vector3[]): En
   dbLight.position.set(endWorld.x + 0.25, 2.4, endWorld.z);
   group.add(dbLight);
 
-  // Decorative background server racks around the datacenter perimeter
+  // Decorative background server racks batched into InstancedMeshes (1 rack draw call + 3 LED draw calls)
   const rackGeo = new THREE.BoxGeometry(1.4, 4.2, 1.4);
   const rackMat = new THREE.MeshStandardMaterial({
     color: 0x0b1526,
@@ -266,30 +286,48 @@ export function buildDatacenterEnvironment(worldPathPoints: THREE.Vector3[]): En
     rackPositions.push([boardW / 2 + 4.2, z]);
   }
 
-  rackPositions.forEach(([rx, rz], idx) => {
-    const rack = new THREE.Mesh(rackGeo, rackMat);
-    const heightScale = 0.75 + ((idx * 37) % 10) * 0.07;
-    rack.scale.y = heightScale;
-    rack.position.set(rx, (4.2 * heightScale) / 2 - 0.55, rz);
-    group.add(rack);
+  const rackInstanced = new THREE.InstancedMesh(rackGeo, rackMat, rackPositions.length);
+  const ledColors = [0x00e5ff, 0x10b981, 0x6366f1];
+  const ledBuckets: THREE.Vector3[][] = [[], [], []];
 
-    const ledColor = idx % 3 === 0 ? 0x00e5ff : idx % 3 === 1 ? 0x10b981 : 0x6366f1;
+  rackPositions.forEach(([rx, rz], idx) => {
+    const heightScale = 0.75 + ((idx * 37) % 10) * 0.07;
+    dummy.position.set(rx, (4.2 * heightScale) / 2 - 0.55, rz);
+    dummy.scale.set(1, heightScale, 1);
+    dummy.rotation.set(0, 0, 0);
+    dummy.updateMatrix();
+    rackInstanced.setMatrixAt(idx, dummy.matrix);
+
+    const bucket = idx % 3;
+    for (let s = 0; s < 3; s++) {
+      ledBuckets[bucket].push(new THREE.Vector3(rx, 0.5 + s * 0.85, rz + (rz < 0 ? 0.72 : -0.72)));
+    }
+  });
+  rackInstanced.instanceMatrix.needsUpdate = true;
+  group.add(rackInstanced);
+
+  ledColors.forEach((ledColor, bIdx) => {
+    const pts = ledBuckets[bIdx];
     const ledMat = new THREE.MeshStandardMaterial({
       color: ledColor,
       emissive: ledColor,
       emissiveIntensity: 1.3,
     });
     rackLeds.push(ledMat);
-
-    for (let s = 0; s < 3; s++) {
-      const led = new THREE.Mesh(ledGeo, ledMat);
-      led.position.set(rx, 0.5 + s * 0.85, rz + (rz < 0 ? 0.72 : -0.72));
-      group.add(led);
-    }
+    const ledInst = new THREE.InstancedMesh(ledGeo, ledMat, pts.length);
+    pts.forEach((pt, idx) => {
+      dummy.position.copy(pt);
+      dummy.scale.set(1, 1, 1);
+      dummy.rotation.set(0, 0, 0);
+      dummy.updateMatrix();
+      ledInst.setMatrixAt(idx, dummy.matrix);
+    });
+    ledInst.instanceMatrix.needsUpdate = true;
+    group.add(ledInst);
   });
 
-  // Floating ambient data particles
-  const particleCount = 240;
+  // Floating ambient data particles (lightweight count)
+  const particleCount = 120;
   const positions = new Float32Array(particleCount * 3);
   for (let i = 0; i < particleCount; i++) {
     positions[i * 3] = (Math.random() - 0.5) * 58;
@@ -311,12 +349,12 @@ export function buildDatacenterEnvironment(worldPathPoints: THREE.Vector3[]): En
 
   return {
     group,
-    buildableMeshes,
     ingressRings: [ingressRing1, ingressRing2],
     dbRings: [dbRing1, dbRing2, dbBeacon],
     dbCoreMat,
     dbLight,
-    flowDots,
+    flowDotsMesh,
+    flowDotProgress,
     ambientParticles,
     rackLeds,
   };
