@@ -9,6 +9,7 @@
   <body>
     <div id="app">
       <div id="canvas-container"></div>
+      <div id="callout-layer" class="callout-layer"></div>
 
       <!-- Top SRE Telemetry Bar -->
       <header class="hud-top">
@@ -68,6 +69,7 @@
 
         <div class="control-strip">
           <button class="ctrl-btn primary" id="btn-next-wave" data-i18n="startWave">发起下一波</button>
+          <button class="ctrl-btn breaker-btn" id="btn-breaker" data-i18n="breakerBtn">⚡ 熔断 [Q]</button>
           <button class="ctrl-btn hint-trigger" id="btn-hints" data-i18n="hintsBtn">💡 架构参考</button>
           <button class="ctrl-btn" id="btn-speed" title="Speed">1x</button>
           <button class="ctrl-btn" id="btn-pause" title="Pause">⏸</button>
@@ -78,6 +80,9 @@
         </div>
       </header>
 
+      <!-- Incoming Next-Wave Threat Preview Pill -->
+      <div class="wave-preview-bar hidden" id="wave-preview-bar"></div>
+
       <!-- Boss Bar -->
       <div class="boss-bar-wrap hidden" id="boss-bar-wrap">
         <div class="boss-header">
@@ -85,6 +90,7 @@
           <span class="boss-name" id="boss-name">11.11 Midnight Peak</span>
           <span class="boss-hp-text" id="boss-hp-text">100%</span>
         </div>
+        <div class="boss-phase-pill" id="boss-phase-pill"></div>
         <div class="boss-track">
           <div class="boss-fill" id="boss-fill"></div>
         </div>
@@ -108,6 +114,8 @@
           </div>
           <button class="icon-close" id="btn-close-hints">✕</button>
         </div>
+        <div class="hints-section-label" data-i18n="counterRulesHeading">分层拦截与破盾机制（重要）</div>
+        <div class="counter-rules-list" id="counter-rules-list"></div>
         <div class="hints-section-label" data-i18n="synergiesHeading">协同架构组合 (Synergy Combos)</div>
         <div class="synergy-list" id="synergy-list"></div>
         <div class="hints-section-row">

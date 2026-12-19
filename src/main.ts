@@ -19,11 +19,13 @@ let latestSelected: SelectedTowerInfo | null = null;
 let toastTimer: number | null = null;
 let hintsOpen = false;
 let lastSynergySignature = '';
+let lastPreviewSignature = '';
 
 const STRATEGY_ORDER: TargetStrategy[] = ['smart', 'first', 'strongest', 'cluster'];
 
 // DOM refs
 const container = document.getElementById('canvas-container')!;
+const calloutLayer = document.getElementById('callout-layer')!;
 const githubStarCount = document.getElementById('github-star-count')!;
 const hudHp = document.getElementById('hud-hp')!;
 const hudBudget = document.getElementById('hud-budget')!;
@@ -34,6 +36,7 @@ const hudCache = document.getElementById('hud-cache')!;
 const hudErr = document.getElementById('hud-err')!;
 
 const btnNextWave = document.getElementById('btn-next-wave') as HTMLButtonElement;
+const btnBreaker = document.getElementById('btn-breaker') as HTMLButtonElement;
 const btnHints = document.getElementById('btn-hints') as HTMLButtonElement;
 const btnSpeed = document.getElementById('btn-speed') as HTMLButtonElement;
 const btnPause = document.getElementById('btn-pause') as HTMLButtonElement;
@@ -42,14 +45,17 @@ const btnBloom = document.getElementById('btn-bloom') as HTMLButtonElement;
 const btnSound = document.getElementById('btn-sound') as HTMLButtonElement;
 const btnLang = document.getElementById('btn-lang') as HTMLButtonElement;
 
+const wavePreviewBar = document.getElementById('wave-preview-bar')!;
 const hintsDrawer = document.getElementById('hints-drawer')!;
 const btnCloseHints = document.getElementById('btn-close-hints') as HTMLButtonElement;
 const btnClearBlueprint = document.getElementById('btn-clear-blueprint') as HTMLButtonElement;
+const counterRulesListEl = document.getElementById('counter-rules-list')!;
 const synergyListEl = document.getElementById('synergy-list')!;
 const blueprintListEl = document.getElementById('blueprint-list')!;
 
 const bossBarWrap = document.getElementById('boss-bar-wrap')!;
 const bossNameEl = document.getElementById('boss-name')!;
+const bossPhasePill = document.getElementById('boss-phase-pill')!;
 const bossHpText = document.getElementById('boss-hp-text')!;
 const bossFill = document.getElementById('boss-fill')!;
 
@@ -116,6 +122,8 @@ const game = new ScaleDefenseGame(container, {
     const d = dict();
     if (rawCode === 'BUDGET') {
       showToast('error', 'BUDGET', d.notEnoughBudget, '', 2600);
+    } else if (rawCode === 'BREAKER') {
+      showToast('wave', 'BREAKER', d.breakerToastTitle, d.breakerToastDetail, 3600);
     } else if (rawCode.startsWith('SYNERGY:')) {
       const synId = rawCode.split(':')[1] as SynergyId;
       const synCopy = d.synergies[synId];
@@ -141,6 +149,17 @@ const game = new ScaleDefenseGame(container, {
   onPhaseChange(phase) {
     renderModal(phase);
   },
+  onCallout(screenX, screenY, text, color) {
+    if (calloutLayer.childElementCount > 14) return;
+    const el = document.createElement('div');
+    el.className = 'floating-callout';
+    el.textContent = text;
+    el.style.left = `${Math.round(screenX)}px`;
+    el.style.top = `${Math.round(screenY)}px`;
+    el.style.color = color;
+    calloutLayer.appendChild(el);
+    window.setTimeout(() => el.remove(), 1050);
+  },
 });
 
 function renderTelemetry(snap: TelemetrySnapshot): void {
@@ -159,15 +178,54 @@ function renderTelemetry(snap: TelemetrySnapshot): void {
 
   btnNextWave.disabled = snap.waveActive || snap.phase !== 'playing';
   btnNextWave.textContent = snap.waveActive ? d.waveRunning : d.startWave;
+
+  // Circuit Breaker button status
+  const breakerReady = snap.phase === 'playing' && !snap.paused && snap.circuitBreakerCooldown <= 0;
+  btnBreaker.disabled = !breakerReady;
+  btnBreaker.classList.toggle('engaged', snap.circuitBreakerActive > 0);
+  if (snap.circuitBreakerActive > 0) {
+    btnBreaker.textContent = `⚡ ${d.breakerActive} ${snap.circuitBreakerActive.toFixed(1)}s`;
+  } else if (snap.circuitBreakerCooldown > 0) {
+    btnBreaker.textContent = `⚡ ${snap.circuitBreakerCooldown}s`;
+  } else {
+    btnBreaker.textContent = d.breakerBtn;
+  }
+
   btnSpeed.textContent = `${snap.speed}x`;
   btnSpeed.classList.toggle('active', snap.speed > 1);
   btnPause.textContent = snap.paused ? '▶' : '⏸';
   btnPause.classList.toggle('active', snap.paused);
 
-  // Boss Bar
+  // Incoming Wave Threat Preview Bar (visible between waves)
+  const preview = snap.nextWavePreview;
+  const previewSig = preview ? `${currentLang}:${preview.wave}` : 'none';
+  if (previewSig !== lastPreviewSignature) {
+    lastPreviewSignature = previewSig;
+    if (!preview) {
+      wavePreviewBar.classList.add('hidden');
+    } else {
+      wavePreviewBar.classList.remove('hidden');
+      const threatChips = preview.threats
+        .map((th) => {
+          const hex = `#${TRAFFIC_CONFIGS[th.type].color.toString(16).padStart(6, '0')}`;
+          return `<span class="preview-chip" style="--chip-color:${hex}"><span class="preview-dot"></span>${d.traffic[th.type].name} ×${th.count}</span>`;
+        })
+        .join('');
+      const recNames = preview.recommendedTowers.map((tw) => d.towers[tw].name).join(' + ');
+      wavePreviewBar.innerHTML = `
+        <span class="preview-label">${d.nextWaveLabel} W${preview.wave}:</span>
+        ${threatChips}
+        <span class="preview-divider">|</span>
+        <span class="preview-rec">🎯 ${d.recommendedLabel}: ${recNames}</span>
+      `;
+    }
+  }
+
+  // Boss Bar with live 3-Phase Shield Counter
   if (snap.activeBoss) {
     bossBarWrap.classList.remove('hidden');
     bossNameEl.textContent = currentLang === 'zh' ? snap.activeBoss.nameZh : snap.activeBoss.nameEn;
+    bossPhasePill.textContent = `🛡 ${d.bossPhases[snap.activeBoss.bossPhase]}`;
     const pct = Math.max(0, Math.round((snap.activeBoss.hp / snap.activeBoss.maxHp) * 100));
     bossHpText.textContent = `${snap.activeBoss.hp} / ${snap.activeBoss.maxHp} (${pct}%)`;
     bossFill.style.width = `${pct}%`;
@@ -198,6 +256,15 @@ function renderTelemetry(snap: TelemetrySnapshot): void {
 function renderHintsDrawer(): void {
   const d = dict();
   const counts = latestTelemetry?.activeSynergies;
+
+  counterRulesListEl.innerHTML = '';
+  for (const r of d.counterRules) {
+    const row = document.createElement('div');
+    row.className = 'counter-rule-row';
+    row.style.setProperty('--rule-color', r.color);
+    row.innerHTML = `<strong>${r.threat}:</strong>${r.rule}`;
+    counterRulesListEl.appendChild(row);
+  }
 
   synergyListEl.innerHTML = '';
   for (const synId of SYNERGY_ORDER) {
@@ -488,6 +555,9 @@ function launchWaveWithAlert(): void {
 
 // Button bindings
 btnNextWave.addEventListener('click', launchWaveWithAlert);
+btnBreaker.addEventListener('click', () => {
+  game.triggerCircuitBreaker();
+});
 btnHints.addEventListener('click', () => {
   hintsOpen = !hintsOpen;
   hintsDrawer.classList.toggle('hidden', !hintsOpen);
@@ -563,6 +633,8 @@ window.addEventListener('keydown', (e) => {
   } else if (e.code === 'Space') {
     e.preventDefault();
     launchWaveWithAlert();
+  } else if (e.key.toLowerCase() === 'q') {
+    game.triggerCircuitBreaker();
   } else if (e.key.toLowerCase() === 'r') {
     game.resetCamera();
   }

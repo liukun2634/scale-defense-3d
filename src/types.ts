@@ -96,6 +96,24 @@ export interface WaveConfig {
   groups: WaveSpawnGroup[];
 }
 
+export type BossPhase = 'waf' | 'kafka' | 'shard';
+
+export interface FloatingCallout {
+  worldX: number;
+  worldY: number;
+  worldZ: number;
+  text: string;
+  color: string;
+}
+
+export interface NextWavePreview {
+  wave: number;
+  nameZh: string;
+  nameEn: string;
+  threats: { type: TrafficType; count: number }[];
+  recommendedTowers: TowerType[];
+}
+
 export interface TelemetrySnapshot {
   hp: number;
   maxHp: number;
@@ -113,8 +131,11 @@ export interface TelemetrySnapshot {
   paused: boolean;
   speed: number;
   phase: GamePhase;
+  circuitBreakerCooldown: number;
+  circuitBreakerActive: number;
+  nextWavePreview: NextWavePreview | null;
   activeSynergies: Record<SynergyId, number>;
-  activeBoss: { nameZh: string; nameEn: string; hp: number; maxHp: number } | null;
+  activeBoss: { nameZh: string; nameEn: string; hp: number; maxHp: number; bossPhase: BossPhase } | null;
 }
 
 export interface SelectedTowerInfo {

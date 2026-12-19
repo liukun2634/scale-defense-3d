@@ -114,6 +114,15 @@ class SoundEngine {
     });
   }
 
+  public playCircuitBreaker(): void {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    this.tone(ctx, 'sine', 880, 220, 0.28, 0.09, now);
+    this.tone(ctx, 'triangle', 440, 110, 0.36, 0.08, now + 0.05);
+    this.tone(ctx, 'sine', 1200, 600, 0.2, 0.05, now + 0.12);
+  }
+
   private tone(
     ctx: AudioContext,
     type: OscillatorType,

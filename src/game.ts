@@ -15,6 +15,7 @@ import {
   TILE_SIZE,
   TOWER_CONFIGS,
   TRAFFIC_CONFIGS,
+  TRAFFIC_COUNTERS,
   WAVES,
   generateEndlessWave,
   gridKey,
@@ -31,7 +32,9 @@ import {
 } from './models';
 import type {
   BlueprintId,
+  BossPhase,
   GamePhase,
+  NextWavePreview,
   SelectedTowerInfo,
   SynergyId,
   TargetStrategy,
@@ -85,6 +88,11 @@ interface EnemyInstance {
   dbDamage: number;
   armor: number;
   isBoss: boolean;
+  scrubbed: boolean;
+  shaped: boolean;
+  armorBroken: boolean;
+  bossPhase: BossPhase;
+  lastBypassHintAt: number;
   pathIndex: number;
   pathT: number;
   distanceTraveled: number;
@@ -134,6 +142,7 @@ export interface GameCallbacks {
   onSelectionChange: (tower: SelectedTowerInfo | null) => void;
   onAlert: (kind: 'wave' | 'info' | 'warn' | 'error', title: string, detail: string) => void;
   onPhaseChange: (phase: GamePhase) => void;
+  onCallout?: (screenX: number, screenY: number, text: string, color: string) => void;
 }
 
 export class ScaleDefenseGame {
@@ -198,6 +207,10 @@ export class ScaleDefenseGame {
   private paused = false;
   private speed = 1;
   private bloomEnabled = true;
+
+  // Circuit Breaker active skill (35s cooldown, 4.5s duration)
+  private circuitBreakerCooldown = 0;
+  private circuitBreakerActive = 0;
 
   // Telemetry metrics
   private totalHandled = 0;
@@ -489,6 +502,43 @@ export class ScaleDefenseGame {
     return sound.enabled;
   }
 
+  public triggerCircuitBreaker(): boolean {
+    if (this.phase !== 'playing' || this.paused || this.circuitBreakerCooldown > 0) return false;
+    sound.unlock();
+    this.circuitBreakerCooldown = 35;
+    this.circuitBreakerActive = 4.5;
+    sound.playCircuitBreaker();
+    this.shakeIntensity = Math.max(this.shakeIntensity, 0.28);
+
+    // Global datacenter shockwave & throttle + Burst Shield break
+    this.spawnShockwave(new THREE.Vector3(0, 0.35, 0), 22, 0x00e5ff);
+    for (const e of this.enemies) {
+      if (e.dead) continue;
+      e.slowFactor = Math.min(e.slowFactor, 0.25);
+      e.slowTimer = Math.max(e.slowTimer, 4.5);
+      if (e.type === 'flash' && !e.shaped) {
+        e.shaped = true;
+        if (e.mesh.shieldMesh) e.mesh.shieldMesh.visible = false;
+        this.emitCallout(e.mesh.root.position, 'SHAPED!', '#fbbf24');
+      }
+    }
+    this.callbacks.onAlert('wave', 'BREAKER', '');
+    this.emitTelemetry(true);
+    return true;
+  }
+
+  private emitCallout(worldPos: THREE.Vector3, text: string, color: string): void {
+    if (!this.callbacks.onCallout) return;
+    const p = worldPos.clone();
+    p.y += 1.65;
+    p.project(this.camera);
+    if (p.z > 1) return;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const sx = ((p.x + 1) / 2) * rect.width;
+    const sy = ((-p.y + 1) / 2) * rect.height;
+    this.callbacks.onCallout(sx, sy, text, color);
+  }
+
   public setBuildMode(type: TowerType | null): void {
     if (this.ghostHandles) {
       this.scene.remove(this.ghostHandles.root);
@@ -657,6 +707,8 @@ export class ScaleDefenseGame {
     this.spawnQueue = [];
     this.paused = false;
     this.speed = 1;
+    this.circuitBreakerCooldown = 0;
+    this.circuitBreakerActive = 0;
     this.totalHandled = 0;
     this.totalLeaked = 0;
     this.cacheHits = 0;
@@ -957,6 +1009,11 @@ export class ScaleDefenseGame {
       dbDamage: cfg.dbDamage,
       armor: cfg.armor ?? 0,
       isBoss: Boolean(cfg.isBoss),
+      scrubbed: !(type === 'ddos' || type === 'crawler'),
+      shaped: type !== 'flash',
+      armorBroken: type !== 'slowsql',
+      bossPhase: 'waf',
+      lastBypassHintAt: -10,
       pathIndex: 0,
       pathT: 0,
       distanceTraveled: 0,
@@ -1069,10 +1126,14 @@ export class ScaleDefenseGame {
       const b = this.worldPathPoints[e.pathIndex + 1];
       e.mesh.root.position.lerpVectors(a, b, e.pathT);
 
-      // Animate packet spin & bob
+      // Animate packet spin, bob & active wireframe shield
       e.mesh.body.rotation.y += dt * (e.isBoss ? 1.2 : 2.6);
       e.mesh.body.rotation.x += dt * (e.isBoss ? 0.5 : 1.1);
       e.mesh.body.position.y = (e.isBoss ? 1.55 : 0.72) + Math.sin(this.elapsed * 4.5 + e.id) * 0.1;
+      if (e.mesh.shieldMesh && e.mesh.shieldMesh.visible) {
+        e.mesh.shieldMesh.rotation.y -= dt * 1.4;
+        e.mesh.shieldMesh.position.y = e.mesh.body.position.y;
+      }
 
       // Billboard HP bar toward camera
       if (e.mesh.hpBarGroup.visible) {
@@ -1136,28 +1197,50 @@ export class ScaleDefenseGame {
       const effDamage = t.damage * t.dmgMult;
       const effFireRate = t.fireRate * t.rateMult;
 
-      const inRange = this.enemies.filter((e) => {
+      const inRangeAll = this.enemies.filter((e) => {
         if (e.dead) return false;
         const dx = e.mesh.root.position.x - t.worldPos.x;
         const dz = e.mesh.root.position.z - t.worldPos.z;
         return dx * dx + dz * dz <= effRange * effRange;
       });
 
-      if (inRange.length === 0) continue;
+      if (inRangeAll.length === 0) continue;
 
-      // Apply per-tower targeting algorithm
+      // Filter out traffic types that bypass / are immune to this architecture layer!
+      const inRange = inRangeAll.filter((e) => (cfg.multipliers[e.type] ?? 1) > 0);
+      if (inRange.length === 0) {
+        // Show clear educational bypass hint when immune traffic slips past this layer
+        const slipped = inRangeAll[0];
+        if (this.elapsed - slipped.lastBypassHintAt > 2.6) {
+          slipped.lastBypassHintAt = this.elapsed;
+          if (slipped.type === 'slowsql') {
+            this.emitCallout(slipped.mesh.root.position, 'CACHE MISS · NEED SHARD', '#10b981');
+          } else if (slipped.type === 'ddos' || slipped.type === 'crawler') {
+            this.emitCallout(slipped.mesh.root.position, 'BYPASS · NEED WAF', '#ff5252');
+          }
+        }
+        continue;
+      }
+
+      // Apply per-tower targeting algorithm (with smart shield-breaker priority!)
       if (t.strategy === 'first') {
         inRange.sort((a, b) => b.distanceTraveled - a.distanceTraveled);
       } else if (t.strategy === 'strongest') {
         inRange.sort((a, b) => (b.hp - a.hp) || (b.distanceTraveled - a.distanceTraveled));
       } else {
-        // 'smart' (and fallback before cluster centroid calculation)
         inRange.sort((a, b) => {
-          const multA = cfg.multipliers[a.type] ?? 1;
-          const multB = cfg.multipliers[b.type] ?? 1;
-          const scoreA = a.distanceTraveled + (multA > 1.3 ? 16 : 0) + (a.isBoss && t.type === 'shard' ? 30 : 0);
-          const scoreB = b.distanceTraveled + (multB > 1.3 ? 16 : 0) + (b.isBoss && t.type === 'shard' ? 30 : 0);
-          return scoreB - scoreA;
+          const score = (e: EnemyInstance): number => {
+            const mult = cfg.multipliers[e.type] ?? 1;
+            let s = e.distanceTraveled + (mult > 1.4 ? 18 : 0);
+            if (t.type === 'waf' && !e.scrubbed) s += 26;
+            if (t.type === 'limiter' && !e.shaped) s += 24;
+            if (t.type === 'shard' && (!e.armorBroken || (e.isBoss && e.bossPhase === 'shard'))) s += 32;
+            if (e.isBoss && ((e.bossPhase === 'waf' && t.type === 'waf') || (e.bossPhase === 'kafka' && t.type === 'kafka'))) {
+              s += 30;
+            }
+            return s;
+          };
+          return score(b) - score(a);
         });
       }
 
@@ -1218,13 +1301,74 @@ export class ScaleDefenseGame {
   private applyDamage(tower: TowerInstance, enemy: EnemyInstance, rawDamage: number): void {
     if (enemy.dead) return;
     const cfg = TOWER_CONFIGS[tower.type];
-    const mult = cfg.multipliers[enemy.type] ?? 1.0;
+    const baseMult = cfg.multipliers[enemy.type] ?? 1.0;
+    if (baseMult <= 0) return; // immune to this layer
 
-    // Shard ignores armor completely; other towers face flat armor mitigation on Slow SQL / Boss
-    const effectiveArmor = tower.type === 'shard' ? 0 : enemy.armor;
-    const finalDmg = Math.max(4, rawDamage * mult - effectiveArmor);
+    let stateMult = 1.0;
+
+    // State-breaking layered defense mechanics!
+    if ((enemy.type === 'ddos' || enemy.type === 'crawler') && !enemy.scrubbed) {
+      if (tower.type === 'waf') {
+        enemy.scrubbed = true;
+        if (enemy.mesh.shieldMesh) enemy.mesh.shieldMesh.visible = false;
+        this.emitCallout(enemy.mesh.root.position, 'SCRUBBED!', '#ff5252');
+      } else {
+        // Unscrubbed DDoS / Bots resist non-WAF layers heavily
+        stateMult = 0.25;
+      }
+    }
+
+    if (enemy.type === 'flash' && !enemy.shaped) {
+      if (tower.type === 'limiter') {
+        enemy.shaped = true;
+        if (enemy.mesh.shieldMesh) enemy.mesh.shieldMesh.visible = false;
+        this.emitCallout(enemy.mesh.root.position, 'SHAPED!', '#fbbf24');
+      } else if (tower.type === 'kafka') {
+        // Kafka peak-shaving queue blasts straight through Burst Shields!
+        stateMult = 1.0;
+      } else {
+        // Single-target towers are mitigated by Burst Surge Shield until shaped
+        stateMult = 0.35;
+      }
+    }
+
+    if (enemy.type === 'slowsql' && !enemy.armorBroken && tower.type === 'shard') {
+      enemy.armorBroken = true;
+      if (enemy.mesh.shieldMesh) enemy.mesh.shieldMesh.visible = false;
+      this.emitCallout(enemy.mesh.root.position, 'INDEX BREAK!', '#10b981');
+    }
+
+    if (enemy.isBoss) {
+      const matchesPhase =
+        (enemy.bossPhase === 'waf' && tower.type === 'waf') ||
+        (enemy.bossPhase === 'kafka' && (tower.type === 'kafka' || tower.type === 'limiter')) ||
+        (enemy.bossPhase === 'shard' && tower.type === 'shard');
+      stateMult = matchesPhase ? 1.85 : 0.38;
+    }
+
+    const effectiveArmor = tower.type === 'shard' || enemy.armorBroken ? 0 : enemy.armor;
+    const finalDmg = Math.max(2, rawDamage * baseMult * stateMult - effectiveArmor);
 
     enemy.hp -= finalDmg;
+
+    // Boss 3-Phase Dynamic Shield Transitions (100%->65% WAF, 65%->30% Kafka/Limiter, 30%->0% DB Shard)
+    if (enemy.isBoss && enemy.hp > 0) {
+      const hpRatio = enemy.hp / enemy.maxHp;
+      const nextPhase: BossPhase = hpRatio > 0.65 ? 'waf' : hpRatio > 0.3 ? 'kafka' : 'shard';
+      if (nextPhase !== enemy.bossPhase) {
+        enemy.bossPhase = nextPhase;
+        const phaseColor = nextPhase === 'kafka' ? 0xa855f7 : 0x10b981;
+        if (enemy.mesh.shieldMesh) {
+          (enemy.mesh.shieldMesh.material as THREE.MeshBasicMaterial).color.setHex(phaseColor);
+        }
+        this.spawnShockwave(enemy.mesh.root.position.clone().add(new THREE.Vector3(0, 0.3, 0)), 7, phaseColor);
+        this.emitCallout(
+          enemy.mesh.root.position,
+          nextPhase === 'kafka' ? 'PHASE 2 · NEED KAFKA!' : 'PHASE 3 · NEED SHARDS!',
+          nextPhase === 'kafka' ? '#c084fc' : '#10b981',
+        );
+      }
+    }
 
     // Update 3D health bar
     enemy.mesh.hpBarGroup.visible = true;
@@ -1243,7 +1387,9 @@ export class ScaleDefenseGame {
         this.cacheHits += 1;
       }
       if (cfg.cacheBonus) {
-        earned += cfg.cacheBonus + tower.extraCacheBonus + (tower.level - 1);
+        const bonus = cfg.cacheBonus + tower.extraCacheBonus + (tower.level - 1);
+        earned += bonus;
+        this.emitCallout(enemy.mesh.root.position, `+$${earned}`, '#fbbf24');
       }
       this.budget += earned;
 
@@ -1426,6 +1572,30 @@ export class ScaleDefenseGame {
     this.env.dbLight.color.setHex(color);
   }
 
+  private buildNextWavePreview(): NextWavePreview | null {
+    if (this.phase !== 'playing' || this.waveActive) return null;
+    const nextNum = this.wave + 1;
+    if (!this.endless && nextNum > WAVES.length) return null;
+    const cfg = nextNum <= WAVES.length ? WAVES[nextNum - 1] : generateEndlessWave(nextNum);
+
+    const threatMap = new Map<TrafficType, number>();
+    const recSet = new Set<TowerType>();
+    for (const grp of cfg.groups) {
+      threatMap.set(grp.type, (threatMap.get(grp.type) ?? 0) + grp.count);
+      for (const t of TRAFFIC_COUNTERS[grp.type]) {
+        recSet.add(t);
+      }
+    }
+
+    return {
+      wave: cfg.wave,
+      nameZh: cfg.nameZh,
+      nameEn: cfg.nameEn,
+      threats: Array.from(threatMap.entries()).map(([type, count]) => ({ type, count })),
+      recommendedTowers: Array.from(recSet).slice(0, 4),
+    };
+  }
+
   private emitTelemetry(force = false): void {
     if (!force && this.elapsed - this.lastTelemetryEmit < 0.15) return;
     this.lastTelemetryEmit = this.elapsed;
@@ -1462,6 +1632,9 @@ export class ScaleDefenseGame {
       paused: this.paused,
       speed: this.speed,
       phase: this.phase,
+      circuitBreakerCooldown: Math.ceil(this.circuitBreakerCooldown),
+      circuitBreakerActive: Number(this.circuitBreakerActive.toFixed(1)),
+      nextWavePreview: this.buildNextWavePreview(),
       activeSynergies: { ...this.activeSynergyCounts },
       activeBoss: boss
         ? {
@@ -1469,6 +1642,7 @@ export class ScaleDefenseGame {
             nameEn: '11.11 Midnight Peak Tsunami (P0)',
             hp: Math.max(0, Math.round(boss.hp)),
             maxHp: boss.maxHp,
+            bossPhase: boss.bossPhase,
           }
         : null,
     });
@@ -1493,6 +1667,8 @@ export class ScaleDefenseGame {
     this.elapsed += simDt;
 
     if (this.phase === 'playing' && !this.paused) {
+      if (this.circuitBreakerCooldown > 0) this.circuitBreakerCooldown = Math.max(0, this.circuitBreakerCooldown - simDt);
+      if (this.circuitBreakerActive > 0) this.circuitBreakerActive = Math.max(0, this.circuitBreakerActive - simDt);
       this.updateSpawning(simDt);
       this.updateEnemies(simDt);
       this.updateTowers(simDt);

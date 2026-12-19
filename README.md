@@ -19,6 +19,9 @@
 - **Architecture Synergy Combos & 3D Energy Links**: Place complementary nodes within 2.5 tiles to form pulsing 3D synergy links and unlock real stat buffs (with live hover preview lines before building!).
 - **Interactive Blueprint Hints (`💡 Hints`)**: Built-in reference layouts that project pulsing holographic markers directly onto recommended 3D datacenter tiles.
 - **Per-Tower Targeting Algorithms**: Switch any node between `Smart Counter`, `First in Lane`, `Highest HP`, and `Densest Cluster`.
+- **Layered Defense & Shield-Breaking Mechanics**: Real-world traffic bypasses the wrong architecture layer — DDoS/Bots **bypass Redis** until scrubbed by **WAF**, Slow SQL **misses CDN & Redis** and requires **DB Shards**, Flash Sales carry a **Burst Shield** broken by **Rate Limiter** or pierced directly by **Kafka**, and the **11.11 Boss** cycles through 3 dynamic shield phases (`WAF → Kafka → DB Shard`)!
+- **Active Skill — Circuit Breaker (`⚡ [Q]`)**: Global emergency throttle that slows all traffic by 75% for 4.5s and shatters active Burst Shields.
+- **Incoming Wave Threat Preview**: Shows upcoming traffic composition and required counters before you launch each wave.
 - **Auto-Region Bilingual UI (`中文 / EN`)**: Automatically selects Chinese or English based on locale/timezone, with one-click switching + live GitHub `⭐ Star` header badge.
 
 ## Architecture Synergy Combos

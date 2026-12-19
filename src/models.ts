@@ -40,6 +40,7 @@ export interface EnemyMeshHandles {
   hpFill: THREE.Mesh;
   hpFillMat: THREE.MeshBasicMaterial;
   slowRing: THREE.Mesh;
+  shieldMesh: THREE.Mesh | null;
 }
 
 export function buildDatacenterEnvironment(worldPathPoints: THREE.Vector3[]): EnvironmentHandles {
@@ -798,6 +799,30 @@ export function createEnemyModel(type: TrafficType): EnemyMeshHandles {
   body.position.y = cfg.isBoss ? 1.55 : 0.72;
   root.add(body);
 
+  // Translucent 3D Architectural Shield Shell (shatters when countered by WAF / Limiter / Shard!)
+  let shieldMesh: THREE.Mesh | null = null;
+  if (type === 'ddos' || type === 'crawler' || type === 'flash' || type === 'slowsql' || type === 'boss') {
+    const shieldColor =
+      type === 'ddos' || type === 'crawler'
+        ? 0xff5252
+        : type === 'flash'
+          ? 0xfacc15
+          : type === 'slowsql'
+            ? 0xa855f7
+            : 0xff3b5c;
+    shieldMesh = new THREE.Mesh(
+      new THREE.IcosahedronGeometry(s * (cfg.isBoss ? 1.48 : 1.38), 1),
+      new THREE.MeshBasicMaterial({
+        color: shieldColor,
+        wireframe: true,
+        transparent: true,
+        opacity: cfg.isBoss ? 0.48 : 0.42,
+      }),
+    );
+    shieldMesh.position.y = body.position.y;
+    root.add(shieldMesh);
+  }
+
   // Slow debuff indicator ring at ground level
   const slowRing = new THREE.Mesh(
     new THREE.RingGeometry(s * 0.9, s * 1.25, 18),
@@ -830,5 +855,5 @@ export function createEnemyModel(type: TrafficType): EnemyMeshHandles {
   hpBarGroup.visible = Boolean(cfg.isBoss);
   root.add(hpBarGroup);
 
-  return { root, body, hpBarGroup, hpFill, hpFillMat, slowRing };
+  return { root, body, hpBarGroup, hpFill, hpFillMat, slowRing, shieldMesh };
 }

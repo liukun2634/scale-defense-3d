@@ -73,7 +73,8 @@ export const TOWER_CONFIGS: Record<TowerType, TowerConfig> = {
     range: 7.4,
     damage: 16,
     fireRate: 1.9,
-    multipliers: { read: 2.0, crawler: 1.1, flash: 1.15, slowsql: 0.65 },
+    // Slow SQL bypasses CDN (0 = immune); unscrubbed DDoS/Crawler & unshaped Flash are handled in state logic
+    multipliers: { read: 2.2, crawler: 1.0, ddos: 0.9, flash: 1.0, slowsql: 0, boss: 0.7 },
     shortcut: '1',
   },
   waf: {
@@ -81,10 +82,11 @@ export const TOWER_CONFIGS: Record<TowerType, TowerConfig> = {
     cost: 85,
     color: 0xff5252,
     accentHex: '#ff5252',
-    range: 5.6,
-    damage: 15,
+    range: 5.8,
+    damage: 16,
     fireRate: 3.1,
-    multipliers: { ddos: 2.6, crawler: 2.4, read: 0.85, slowsql: 0.6 },
+    // Dedicated DDoS & Crawler scrubber; weak vs Slow SQL (application-layer DB lock)
+    multipliers: { ddos: 2.8, crawler: 2.6, read: 0.75, flash: 0.8, slowsql: 0.2, boss: 1.15 },
     shortcut: '2',
   },
   redis: {
@@ -92,12 +94,13 @@ export const TOWER_CONFIGS: Record<TowerType, TowerConfig> = {
     cost: 110,
     color: 0xf43f5e,
     accentHex: '#f43f5e',
-    range: 5.2,
-    damage: 17,
-    fireRate: 2.2,
+    range: 5.4,
+    damage: 18,
+    fireRate: 2.25,
     multiTarget: 2,
     cacheBonus: 3,
-    multipliers: { read: 1.8, flash: 1.45, slowsql: 0.55 },
+    // DDoS, Crawlers & Slow SQL bypass Redis cache completely (0 = immune!)
+    multipliers: { read: 2.0, flash: 1.35, ddos: 0, crawler: 0, slowsql: 0, boss: 0.75 },
     shortcut: '3',
   },
   limiter: {
@@ -105,13 +108,14 @@ export const TOWER_CONFIGS: Record<TowerType, TowerConfig> = {
     cost: 80,
     color: 0xfbbf24,
     accentHex: '#fbbf24',
-    range: 4.8,
-    damage: 11,
-    fireRate: 1.15,
-    splashRadius: 4.8,
-    slowFactor: 0.48,
-    slowDuration: 2.2,
-    multipliers: { ddos: 1.5, flash: 1.4, crawler: 1.3 },
+    range: 5.0,
+    damage: 12,
+    fireRate: 1.2,
+    splashRadius: 5.0,
+    slowFactor: 0.45,
+    slowDuration: 2.4,
+    // Shapes Flash Sale burst shields and slows all swarms; light damage vs Slow SQL
+    multipliers: { ddos: 1.4, flash: 1.5, crawler: 1.3, read: 0.85, slowsql: 0.25, boss: 0.8 },
     shortcut: '4',
   },
   kafka: {
@@ -119,11 +123,12 @@ export const TOWER_CONFIGS: Record<TowerType, TowerConfig> = {
     cost: 130,
     color: 0xa855f7,
     accentHex: '#a855f7',
-    range: 6.2,
-    damage: 34,
-    fireRate: 0.9,
-    splashRadius: 3.2,
-    multipliers: { flash: 2.1, ddos: 1.7, read: 1.1, slowsql: 1.0 },
+    range: 6.4,
+    damage: 36,
+    fireRate: 0.92,
+    splashRadius: 3.4,
+    // Peak-shaving powerhouse: ignores Flash Sale burst shield and async-buffers Slow SQL
+    multipliers: { flash: 2.4, ddos: 1.5, read: 0.95, crawler: 1.0, slowsql: 1.25, boss: 1.15 },
     shortcut: '5',
   },
   shard: {
@@ -131,12 +136,22 @@ export const TOWER_CONFIGS: Record<TowerType, TowerConfig> = {
     cost: 155,
     color: 0x10b981,
     accentHex: '#10b981',
-    range: 6.8,
-    damage: 78,
-    fireRate: 0.72,
-    multipliers: { slowsql: 2.3, boss: 1.85, flash: 1.0 },
+    range: 7.0,
+    damage: 82,
+    fireRate: 0.75,
+    // Heavy armor-piercer for Slow SQL & Boss; penalized on raw Read floods (cache them first!)
+    multipliers: { slowsql: 2.6, boss: 2.0, flash: 0.9, read: 0.45, ddos: 0.35, crawler: 0.4 },
     shortcut: '6',
   },
+};
+
+export const TRAFFIC_COUNTERS: Record<TrafficType, TowerType[]> = {
+  read: ['cdn', 'redis'],
+  crawler: ['waf'],
+  ddos: ['waf', 'limiter'],
+  flash: ['kafka', 'limiter'],
+  slowsql: ['shard', 'kafka'],
+  boss: ['waf', 'kafka', 'shard', 'limiter'],
 };
 
 export const SYNERGY_ORDER: SynergyId[] = [
